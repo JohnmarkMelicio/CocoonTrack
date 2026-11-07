@@ -21,7 +21,6 @@ import { colors } from "@/theme/tokens";
 function RootNavigator() {
   const { user, loading } = useAuth();
 
-  // Wait for Firebase Authentication.
   if (loading) {
     return (
       <View
@@ -48,12 +47,12 @@ function RootNavigator() {
     >
       <Stack.Screen name="index" />
 
-      {/* Login */}
+      {/* Authentication */}
       <Stack.Protected guard={!user}>
         <Stack.Screen name="(auth)/login" />
       </Stack.Protected>
 
-      {/* Signed-in application */}
+      {/* Authenticated application */}
       <Stack.Protected guard={!!user}>
         <Stack.Screen name="(tabs)" />
 
@@ -66,8 +65,11 @@ function RootNavigator() {
         <Stack.Screen name="production/add" />
         <Stack.Screen name="production/[id]" />
 
-        {/* Reports & Analytics */}
+        {/* Reports */}
         <Stack.Screen name="reports" />
+
+        {/* Staff Management */}
+        <Stack.Screen name="staff" />
       </Stack.Protected>
     </Stack>
   );
