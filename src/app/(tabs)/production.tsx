@@ -28,11 +28,9 @@ import {
   type ProductionRecord,
 } from "@/features/production/productionService";
 
-import { colors, fonts, radius } from "@/theme/tokens";
+import { colors, radius } from "@/theme/tokens";
 
 type Filter = "All" | "Cocoon" | "Raw Silk";
-
-const filters: Filter[] = ["All", "Cocoon", "Raw Silk"];
 
 export default function ProductionScreen() {
   const { user } = useAuth();
@@ -41,83 +39,82 @@ export default function ProductionScreen() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [canManage, setCanManage] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("All");
 
-  // Listen to Firestore production records.
   useEffect(() => {
-    const unsubscribe = subscribeToProductionRecords(
+    return subscribeToProductionRecords(
       (items) => {
         setRecords(items);
-        setError("");
         setLoading(false);
+        setError("");
       },
       (firebaseError) => {
-        console.error("Production error:", firebaseError);
-
-        setRecords([]);
+        console.error(firebaseError);
         setLoading(false);
-
-        setError(
-          firebaseError.code === "permission-denied"
-            ? "You do not have permission to view production records."
-            : "Unable to load production records.",
-        );
+        setError("Unable to load production records.");
       },
     );
-
-    return () => unsubscribe();
   }, []);
 
-  // Determine administrator access.
   useEffect(() => {
     if (!user) {
-      setCanManage(false);
+      setIsAdmin(false);
       return;
     }
 
-    const unsubscribe = subscribeToInventoryAdmin(user.uid, setCanManage);
-
-    return () => unsubscribe();
+    return subscribeToInventoryAdmin(user.uid, setIsAdmin);
   }, [user?.uid]);
 
-  // Calculate production summary totals.
   const totals = useMemo(() => {
-    const totalFor = (product: "Cocoon" | "Raw Silk") =>
-      records
-        .filter((record) => record.product === product)
-        .reduce((total, record) => total + record.quantityProducedKg, 0);
+    function total(product: "Cocoon" | "Raw Silk") {
+      return records
+        .filter((item) => item.product === product)
+        .reduce((sum, item) => sum + item.quantityProducedKg, 0);
+    }
 
     return {
-      cocoon: totalFor("Cocoon"),
-      rawSilk: totalFor("Raw Silk"),
+      cocoon: total("Cocoon"),
+      rawSilk: total("Raw Silk"),
     };
   }, [records]);
 
-  // Search and filter production records.
   const visible = useMemo(() => {
     const keyword = search.trim().toLowerCase();
 
     return records.filter((item) => {
-      const productMatches = filter === "All" || item.product === filter;
+      const matchesProduct = filter === "All" || item.product === filter;
 
-      const searchMatches = [
+      const matchesSearch = [
         item.batchId,
         item.product,
         item.productionDate,
         item.notes,
+        item.status,
       ].some((value) => value.toLowerCase().includes(keyword));
 
-      return productMatches && searchMatches;
+      return matchesProduct && matchesSearch;
     });
   }, [records, search, filter]);
 
+  function statusText(item: ProductionRecord) {
+    if (item.status === "pending") {
+      return "Pending receipt";
+    }
+
+    if (item.status === "received") {
+      return "Received";
+    }
+
+    return "Earlier record";
+  }
+
   return (
     <Page>
-      {/* Header */}
       <View style={styles.header}>
-        <View style={styles.headerText}>
+        <View style={{ flex: 1 }}>
           <BodyText size={13} weight="semibold" tone={colors.secondary}>
             CocoonTrack
           </BodyText>
@@ -145,15 +142,13 @@ export default function ProductionScreen() {
         </View>
       </View>
 
-      {/* Production overview */}
       <View style={styles.overview}>
         <SectionHeading
           title="Production overview"
           caption="Total recorded production"
         />
 
-        <View style={styles.stats}>
-          {/* Cocoon production */}
+        <View style={styles.statsRow}>
           <Surface style={styles.statCard}>
             <View style={styles.statIcon}>
               <Ionicons
@@ -181,7 +176,6 @@ export default function ProductionScreen() {
             </BodyText>
           </Surface>
 
-          {/* Raw silk production */}
           <Surface style={styles.statCard}>
             <View style={styles.statIcon}>
               <Ionicons
@@ -211,9 +205,8 @@ export default function ProductionScreen() {
         </View>
       </View>
 
-      {/* Production history heading */}
       <View style={styles.listHeader}>
-        <View style={styles.listTitle}>
+        <View style={{ flex: 1 }}>
           <SectionHeading
             title="Production records"
             caption="Recorded production activities"
@@ -227,17 +220,16 @@ export default function ProductionScreen() {
         />
       </View>
 
-      {/* Action buttons */}
-      <View style={styles.actionRow}>
-        {canManage && (
+      {/* Actions */}
+      <View style={styles.actions}>
+        {isAdmin && (
           <Pressable
-            style={[styles.actionButton, styles.addButton]}
+            style={[styles.action, styles.primaryAction]}
             onPress={() => router.push("/production/add")}
-            accessibilityRole="button"
           >
             <Ionicons
               name="add-circle-outline"
-              size={19}
+              size={18}
               color={colors.surface}
             />
 
@@ -248,11 +240,10 @@ export default function ProductionScreen() {
         )}
 
         <Pressable
-          style={[styles.actionButton, styles.reportsButton]}
+          style={[styles.action, styles.outlineAction]}
           onPress={() => router.push("/reports")}
-          accessibilityRole="button"
         >
-          <Ionicons name="bar-chart-outline" size={19} color={colors.primary} />
+          <Ionicons name="bar-chart-outline" size={18} color={colors.primary} />
 
           <BodyText size={12} weight="bold" tone={colors.primary}>
             View reports
@@ -262,130 +253,100 @@ export default function ProductionScreen() {
 
       {/* Search */}
       <View style={styles.searchBox}>
-        <Ionicons name="search-outline" size={19} color={colors.muted} />
+        <Ionicons name="search-outline" size={18} color={colors.muted} />
 
         <TextInput
           style={styles.searchInput}
           value={search}
           onChangeText={setSearch}
-          placeholder="Search batch, product, or date"
+          placeholder="Search batch, product, or status"
           placeholderTextColor="#9BA79D"
           autoCorrect={false}
-          accessibilityLabel="Search production records"
         />
-
-        {search.length > 0 && (
-          <Pressable
-            onPress={() => setSearch("")}
-            accessibilityLabel="Clear search"
-            hitSlop={8}
-          >
-            <Ionicons name="close-circle" size={19} color={colors.muted} />
-          </Pressable>
-        )}
       </View>
 
       {/* Product filters */}
       <View style={styles.filters}>
-        {filters.map((option) => {
-          const selected = filter === option;
-
-          return (
-            <Pressable
-              key={option}
-              onPress={() => setFilter(option)}
-              accessibilityRole="button"
-              accessibilityState={{ selected }}
-              style={[styles.filterButton, selected && styles.selectedFilter]}
+        {(["All", "Cocoon", "Raw Silk"] as const).map((option) => (
+          <Pressable
+            key={option}
+            onPress={() => setFilter(option)}
+            style={[styles.filter, filter === option && styles.activeFilter]}
+          >
+            <BodyText
+              size={12}
+              weight="semibold"
+              tone={filter === option ? colors.surface : colors.secondary}
             >
-              <BodyText
-                size={12}
-                weight="semibold"
-                tone={selected ? colors.surface : colors.secondary}
-              >
-                {option}
-              </BodyText>
-            </Pressable>
-          );
-        })}
+              {option}
+            </BodyText>
+          </Pressable>
+        ))}
       </View>
 
-      {/* Loading state */}
       {loading && (
-        <Surface style={styles.stateCard}>
+        <Surface style={styles.state}>
           <ActivityIndicator size="large" color={colors.primary} />
 
-          <BodyText size={13} tone={colors.muted} style={styles.stateText}>
+          <BodyText size={12} tone={colors.muted}>
             Loading production records...
           </BodyText>
         </Surface>
       )}
 
-      {/* Error state */}
       {!loading && error !== "" && (
-        <Surface style={styles.stateCard}>
-          <Ionicons
-            name="alert-circle-outline"
-            size={30}
-            color={colors.danger}
-          />
-
-          <BodyText size={13} tone={colors.danger} style={styles.stateText}>
+        <Surface style={styles.state}>
+          <BodyText size={12} tone={colors.danger}>
             {error}
           </BodyText>
         </Surface>
       )}
 
-      {/* Production record cards */}
       {!loading && !error && (
         <View style={styles.records}>
           {visible.map((item) => (
             <Pressable
               key={item.id}
-              accessibilityRole="button"
-              accessibilityLabel={`View production details for ${item.batchId}`}
               onPress={() =>
                 router.push({
                   pathname: "/production/[id]",
                   params: { id: item.id },
                 })
               }
-              style={({ pressed }) => [pressed && styles.pressedCard]}
+              style={({ pressed }) => [pressed && { opacity: 0.75 }]}
             >
               <Surface style={styles.recordCard}>
-                <View style={styles.cardHeader}>
-                  <View style={styles.batchGroup}>
-                    <View style={styles.batchIcon}>
-                      <Ionicons
-                        name={
-                          item.product === "Cocoon"
-                            ? "leaf-outline"
-                            : "layers-outline"
-                        }
-                        size={19}
-                        color={colors.secondary}
-                      />
-                    </View>
+                <View style={styles.cardTop}>
+                  <View style={styles.batchIcon}>
+                    <Ionicons
+                      name={
+                        item.product === "Cocoon"
+                          ? "leaf-outline"
+                          : "layers-outline"
+                      }
+                      size={19}
+                      color={colors.secondary}
+                    />
+                  </View>
 
-                    <View style={styles.batchText}>
-                      <BodyText size={15} weight="bold" tone={colors.primary}>
-                        {item.batchId}
-                      </BodyText>
+                  <View style={styles.batchInfo}>
+                    <BodyText size={15} weight="bold" tone={colors.primary}>
+                      {item.batchId}
+                    </BodyText>
 
-                      <BodyText
-                        size={11}
-                        tone={colors.muted}
-                        style={styles.productText}
-                      >
-                        {item.product}
-                        {item.isDemo ? " · Sample" : ""}
-                      </BodyText>
-                    </View>
+                    <BodyText
+                      size={11}
+                      tone={colors.muted}
+                      style={{ marginTop: 4 }}
+                    >
+                      {item.product}
+                      {item.isDemo ? " · Sample" : ""}
+                    </BodyText>
                   </View>
 
                   <Ionicons
                     name="chevron-forward"
-                    size={20}
+                    size={19}
                     color={colors.secondary}
                   />
                 </View>
@@ -421,61 +382,51 @@ export default function ProductionScreen() {
                   </BodyText>
                 </View>
 
-                {item.notes.trim().length > 0 && (
-                  <View style={styles.notesBox}>
-                    <BodyText
-                      size={12}
-                      tone={colors.text}
-                      style={styles.notesText}
-                    >
+                <View style={styles.statusRow}>
+                  <Ionicons
+                    name={
+                      item.status === "received"
+                        ? "checkmark-circle-outline"
+                        : "time-outline"
+                    }
+                    size={17}
+                    color={colors.secondary}
+                  />
+
+                  <BodyText size={12} weight="semibold" tone={colors.secondary}>
+                    {statusText(item)}
+                  </BodyText>
+                </View>
+
+                {item.notes.trim() !== "" && (
+                  <View style={styles.notes}>
+                    <BodyText size={12} tone={colors.text}>
                       {item.notes}
                     </BodyText>
                   </View>
                 )}
 
-                <View style={styles.cardFooter}>
-                  <BodyText size={11} tone={colors.muted}>
-                    Recorded {item.createdAt}
-                  </BodyText>
-
-                  <BodyText size={11} weight="semibold" tone={colors.secondary}>
-                    View details
-                  </BodyText>
-                </View>
+                <BodyText
+                  size={11}
+                  tone={colors.muted}
+                  style={styles.recordedAt}
+                >
+                  Recorded {item.createdAt}
+                </BodyText>
               </Surface>
             </Pressable>
           ))}
 
-          {/* Empty state */}
           {visible.length === 0 && (
-            <Surface style={styles.stateCard}>
-              <View style={styles.emptyIcon}>
-                <Ionicons
-                  name="document-text-outline"
-                  size={29}
-                  color={colors.secondary}
-                />
-              </View>
+            <Surface style={styles.state}>
+              <Ionicons
+                name="document-text-outline"
+                size={29}
+                color={colors.secondary}
+              />
 
-              <BodyText
-                size={15}
-                weight="semibold"
-                tone={colors.primary}
-                style={styles.stateText}
-              >
-                {records.length === 0
-                  ? "No production records yet"
-                  : "No matching production records"}
-              </BodyText>
-
-              <BodyText
-                size={12}
-                tone={colors.muted}
-                style={styles.emptyDescription}
-              >
-                {records.length === 0
-                  ? "Production activities will appear here once recorded."
-                  : "Try a different search or product filter."}
+              <BodyText size={13} tone={colors.muted}>
+                No production records found.
               </BodyText>
             </Surface>
           )}
@@ -491,12 +442,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
   },
-  headerText: {
-    flex: 1,
-  },
   title: {
     marginTop: 4,
-    letterSpacing: -0.6,
   },
   subtitle: {
     marginTop: 6,
@@ -513,7 +460,7 @@ const styles = StyleSheet.create({
   overview: {
     marginTop: 30,
   },
-  stats: {
+  statsRow: {
     flexDirection: "row",
     gap: 10,
     marginBottom: 27,
@@ -536,89 +483,75 @@ const styles = StyleSheet.create({
   },
   listHeader: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "flex-start",
+    gap: 8,
+    justifyContent: "space-between",
   },
-  listTitle: {
-    flex: 1,
-    marginRight: 8,
-  },
-  actionRow: {
+  actions: {
     flexDirection: "row",
-    gap: 10,
+    gap: 9,
     marginBottom: 15,
   },
-  actionButton: {
+  action: {
     flex: 1,
     minHeight: 48,
     borderRadius: radius.small,
     flexDirection: "row",
-    justifyContent: "center",
-    alignItems: "center",
     gap: 7,
-    paddingHorizontal: 7,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 6,
   },
-  addButton: {
+  primaryAction: {
     backgroundColor: colors.primary,
   },
-  reportsButton: {
-    backgroundColor: colors.surface,
+  outlineAction: {
     borderWidth: 1,
     borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
   searchBox: {
-    height: 52,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    backgroundColor: colors.surface,
-    borderRadius: radius.small,
+    height: 51,
     borderWidth: 1,
     borderColor: colors.border,
+    borderRadius: radius.small,
+    backgroundColor: colors.surface,
+    flexDirection: "row",
+    alignItems: "center",
     paddingHorizontal: 14,
+    gap: 9,
   },
   searchInput: {
     flex: 1,
     height: "100%",
     fontSize: 13,
-    fontFamily: fonts.regular,
     color: colors.text,
   },
   filters: {
     flexDirection: "row",
     gap: 8,
     marginTop: 12,
-    marginBottom: 19,
+    marginBottom: 18,
   },
-  filterButton: {
+  filter: {
+    paddingHorizontal: 16,
     paddingVertical: 10,
-    paddingHorizontal: 17,
-    borderRadius: 10,
-    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
+    backgroundColor: colors.surface,
+    borderRadius: 10,
   },
-  selectedFilter: {
+  activeFilter: {
     backgroundColor: colors.primary,
     borderColor: colors.primary,
   },
   records: {
     gap: 12,
   },
-  pressedCard: {
-    opacity: 0.75,
-  },
   recordCard: {
     padding: 17,
   },
-  cardHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-  },
-  batchGroup: {
-    flex: 1,
+  cardTop: {
     flexDirection: "row",
     alignItems: "center",
     gap: 11,
@@ -631,16 +564,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  batchText: {
+  batchInfo: {
     flex: 1,
-  },
-  productText: {
-    marginTop: 3,
   },
   divider: {
     height: 1,
     backgroundColor: colors.border,
-    marginVertical: 16,
+    marginVertical: 15,
   },
   quantity: {
     marginTop: 6,
@@ -651,42 +581,24 @@ const styles = StyleSheet.create({
     gap: 7,
     marginTop: 16,
   },
-  notesBox: {
-    marginTop: 15,
-    padding: 12,
-    backgroundColor: colors.primarySoft,
-    borderRadius: radius.small,
-  },
-  notesText: {
-    lineHeight: 19,
-  },
-  cardFooter: {
+  statusRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    flexWrap: "wrap",
-    gap: 9,
-    marginTop: 16,
+    gap: 7,
+    marginTop: 13,
   },
-  stateCard: {
-    alignItems: "center",
-    padding: 28,
-  },
-  stateText: {
-    marginTop: 12,
-    textAlign: "center",
-  },
-  emptyIcon: {
-    width: 58,
-    height: 58,
-    borderRadius: 17,
+  notes: {
+    marginTop: 14,
+    padding: 12,
+    borderRadius: radius.small,
     backgroundColor: colors.primarySoft,
-    justifyContent: "center",
-    alignItems: "center",
   },
-  emptyDescription: {
-    marginTop: 8,
-    textAlign: "center",
-    lineHeight: 19,
+  recordedAt: {
+    marginTop: 15,
+  },
+  state: {
+    padding: 28,
+    alignItems: "center",
+    gap: 12,
   },
 });

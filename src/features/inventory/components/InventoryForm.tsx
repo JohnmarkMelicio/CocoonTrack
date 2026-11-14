@@ -1,11 +1,11 @@
 import { useState } from "react";
 
 import {
-    ActivityIndicator,
-    Pressable,
-    StyleSheet,
-    TextInput,
-    View,
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  TextInput,
+  View,
 } from "react-native";
 
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -14,9 +14,9 @@ import { router } from "expo-router";
 import { BodyText, Page, Surface } from "@/components/ui/kit";
 
 import {
-    type InventoryFormInput,
-    type InventoryProduct,
-    type InventoryRecord,
+  type InventoryFormInput,
+  type InventoryProduct,
+  type InventoryRecord,
 } from "@/features/inventory/inventoryService";
 
 import { colors, fonts, radius } from "@/theme/tokens";
@@ -127,13 +127,13 @@ export default function InventoryForm({ mode, initialRecord, onSave }: Props) {
         tone={colors.primary}
         style={styles.title}
       >
-        {isEdit ? "Edit inventory" : "Add inventory"}
+        {isEdit ? "Edit inventory" : "Register Opening Stock"}
       </BodyText>
 
       <BodyText size={13} tone={colors.muted} style={styles.subtitle}>
         {isEdit
           ? "Update the selected batch information."
-          : "Create a new cocoon or raw silk batch."}
+          : "Register existing cocoon or raw silk stock before using CocoonTrack. Newly produced goods should be recorded through Production."}
       </BodyText>
 
       <Surface style={styles.form}>
@@ -233,7 +233,7 @@ export default function InventoryForm({ mode, initialRecord, onSave }: Props) {
           tone={colors.text}
           style={styles.label}
         >
-          {isEdit ? "Available quantity" : "Initial quantity (kg) *"}
+          {isEdit ? "Available quantity" : "Opening stock quantity (kg) *"}
         </BodyText>
 
         {isEdit ? (
@@ -252,7 +252,7 @@ export default function InventoryForm({ mode, initialRecord, onSave }: Props) {
           <TextInput
             value={quantity}
             onChangeText={setQuantity}
-            placeholder="Enter quantity in kg"
+            placeholder="Enter existing stock quantity in kg"
             placeholderTextColor="#9BA79D"
             keyboardType="decimal-pad"
             editable={!saving}
@@ -263,7 +263,7 @@ export default function InventoryForm({ mode, initialRecord, onSave }: Props) {
         <BodyText size={11} tone={colors.muted} style={styles.helper}>
           {isEdit
             ? "Stock changes will be recorded through Stock Movements."
-            : "Enter the opening quantity for this new batch."}
+            : "Enter only stock already available before recording it in CocoonTrack. Do not include quantities already saved through Production."}
         </BodyText>
 
         <BodyText
@@ -316,7 +316,7 @@ export default function InventoryForm({ mode, initialRecord, onSave }: Props) {
             />
 
             <BodyText size={14} weight="bold" tone={colors.surface}>
-              {isEdit ? "Save changes" : "Add inventory"}
+              {isEdit ? "Save changes" : "Save Opening Stock"}
             </BodyText>
           </>
         )}

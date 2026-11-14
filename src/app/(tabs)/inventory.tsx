@@ -118,6 +118,8 @@ export default function InventoryScreen() {
     });
   }
 
+  // Register existing stock that PTRI already has.
+  // Newly produced goods are recorded in Production instead.
   function openAddInventory() {
     router.push("/inventory/add");
   }
@@ -228,21 +230,29 @@ export default function InventoryScreen() {
 
       {/* Administrator action */}
       {canManage && (
-        <Pressable
-          style={styles.addButton}
-          onPress={openAddInventory}
-          accessibilityRole="button"
-        >
-          <Ionicons
-            name="add-circle-outline"
-            size={20}
-            color={colors.surface}
-          />
+        <>
+          <Pressable
+            style={styles.addButton}
+            onPress={openAddInventory}
+            accessibilityRole="button"
+          >
+            <Ionicons name="archive-outline" size={20} color={colors.surface} />
 
-          <BodyText size={13} weight="bold" tone={colors.surface}>
-            Add inventory
+            <BodyText size={13} weight="bold" tone={colors.surface}>
+              Register Opening Stock
+            </BodyText>
+          </Pressable>
+
+          {/* Explain the purpose of opening stock */}
+          <BodyText
+            size={12}
+            tone={colors.muted}
+            style={styles.openingStockHint}
+          >
+            For stock already available before being recorded in CocoonTrack.
+            For newly produced goods, use Add Production instead.
           </BodyText>
-        </Pressable>
+        </>
       )}
 
       {/* Search */}
@@ -495,7 +505,11 @@ const styles = StyleSheet.create({
     gap: 8,
     alignItems: "center",
     justifyContent: "center",
+  },
+  openingStockHint: {
+    marginTop: 9,
     marginBottom: 15,
+    lineHeight: 18,
   },
   search: {
     flexDirection: "row",

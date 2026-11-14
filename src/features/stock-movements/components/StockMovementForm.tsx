@@ -1,13 +1,13 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import {
-    ActivityIndicator,
-    Alert,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    TextInput,
-    View,
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
 } from "react-native";
 
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -17,8 +17,10 @@ import { BodyText, SectionHeading, Surface } from "@/components/ui/kit";
 import { type InventoryRecord } from "@/features/inventory/inventoryService";
 
 import {
-    recordStockMovement,
-    type MovementDirection,
+  recordNewBatchStockIn,
+  recordStockMovement,
+  type MovementDirection,
+  type StockProduct,
 } from "@/features/stock-movements/stockMovementService";
 
 import { colors, fonts, radius } from "@/theme/tokens";
@@ -32,10 +34,21 @@ export default function StockMovementForm({ inventory }: Props) {
   const [batchSearch, setBatchSearch] = useState("");
   const [direction, setDirection] = useState<MovementDirection>("IN");
 
+  const [batchMode, setBatchMode] = useState<"existing" | "new">("existing");
+
+  const [newBatchId, setNewBatchId] = useState("");
+  const [newProduct, setNewProduct] = useState<StockProduct>("Cocoon");
+  const [newLocation, setNewLocation] = useState("");
+
   const [quantity, setQuantity] = useState("");
   const [reason, setReason] = useState("");
+
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [error, setError] = useState("");
+
+  // Stock-Out always uses an existing batch.
+  const isNewBatch = direction === "IN" && batchMode === "new";
 
   // Find the selected inventory batch.
   const selectedBatch = inventory.find((item) => item.id === selectedId);
@@ -61,9 +74,9 @@ export default function StockMovementForm({ inventory }: Props) {
     quantityNumber > 0;
 
   const projectedStock =
-    selectedBatch && validPreview
+    validPreview && (isNewBatch || selectedBatch)
       ? Math.round(
-          (selectedBatch.quantityKg +
+          ((isNewBatch ? 0 : selectedBatch!.quantityKg) +
             (direction === "IN" ? quantityNumber : -quantityNumber)) *
             1000,
         ) / 1000
@@ -72,7 +85,26 @@ export default function StockMovementForm({ inventory }: Props) {
   function validateForm(): number | null {
     setError("");
 
-    if (!selectedBatch) {
+    if (isNewBatch) {
+      const cleanedBatchId = newBatchId.trim().toUpperCase();
+
+      if (!/^[A-Z0-9-]{3,40}$/.test(cleanedBatchId)) {
+        setError(
+          "Enter a new batch ID with 3–40 letters, numbers, or hyphens.",
+        );
+        return null;
+      }
+
+      if (inventory.some((item) => item.batchId === cleanedBatchId)) {
+        setError("That batch already exists. Choose Existing batch instead.");
+        return null;
+      }
+
+      if (!newLocation.trim() || newLocation.trim().length > 100) {
+        setError("Enter a storage location (up to 100 characters).");
+        return null;
+      }
+    } else if (!selectedBatch) {
       setError("Please select an inventory batch.");
       return null;
     }
@@ -82,7 +114,11 @@ export default function StockMovementForm({ inventory }: Props) {
       return null;
     }
 
-    if (direction === "OUT" && quantityNumber > selectedBatch.quantityKg) {
+    if (
+      direction === "OUT" &&
+      selectedBatch &&
+      quantityNumber > selectedBatch.quantityKg
+    ) {
       setError("Stock-Out cannot exceed the available quantity.");
       return null;
     }
@@ -96,18 +132,37 @@ export default function StockMovementForm({ inventory }: Props) {
   }
 
   async function saveMovement(validatedQuantity: number) {
-    if (!selectedBatch || saving) return;
+    if (savingRef.current) return;
+    if (!isNewBatch && !selectedBatch) return;
 
+    savingRef.current = true;
     setSaving(true);
     setError("");
 
     try {
-      await recordStockMovement({
-        inventoryId: selectedBatch.id,
-        direction,
-        quantityKg: validatedQuantity,
-        reason: reason.trim(),
-      });
+      if (isNewBatch) {
+        // Create the new batch and its Stock-In atomically.
+        await recordNewBatchStockIn({
+          batchId: newBatchId,
+          product: newProduct,
+          storageLocation: newLocation,
+          quantityKg: validatedQuantity,
+          reason: reason.trim(),
+        });
+
+        setBatchMode("existing");
+        setSelectedId("");
+        setNewBatchId("");
+        setNewLocation("");
+      } else {
+        // Preserve the original Stock-In and Stock-Out behavior.
+        await recordStockMovement({
+          inventoryId: selectedBatch!.id,
+          direction,
+          quantityKg: validatedQuantity,
+          reason: reason.trim(),
+        });
+      }
 
       setQuantity("");
       setReason("");
@@ -126,30 +181,37 @@ export default function StockMovementForm({ inventory }: Props) {
 
       setError(
         message.includes("permission")
-          ? "Permission denied. Your account may not have permission to record stock movements."
+          ? "Permission denied. Check that your administrator account and Firestore rules allow this stock movement."
           : message,
       );
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
 
   function confirmMovement() {
-    if (saving) return;
+    if (savingRef.current || saving) return;
 
     const validatedQuantity = validateForm();
 
-    if (validatedQuantity === null || !selectedBatch) {
+    if (validatedQuantity === null || (!isNewBatch && !selectedBatch)) {
       return;
     }
+
+    const batch = isNewBatch
+      ? newBatchId.trim().toUpperCase()
+      : selectedBatch!.batchId;
 
     Alert.alert(
       "Confirm stock movement",
       `${direction === "IN" ? "Stock-In" : "Stock-Out"}\n` +
-        `Batch: ${selectedBatch.batchId}\n` +
+        `Batch: ${batch}${isNewBatch ? " (new)" : ""}\n` +
         `Quantity: ${validatedQuantity} kg\n` +
         `Reason: ${reason.trim()}\n\n` +
-        "Save this transaction?",
+        (isNewBatch
+          ? "This will create a new inventory batch and Stock-In record, not a Production record. Save?"
+          : "Save this transaction?"),
       [
         {
           text: "Cancel",
@@ -169,7 +231,7 @@ export default function StockMovementForm({ inventory }: Props) {
     <View>
       <SectionHeading
         title="Record stock movement"
-        caption="Choose a batch and enter the transaction details"
+        caption="Receive purchased goods or record stock released from storage"
       />
 
       <Surface style={styles.form}>
@@ -245,93 +307,235 @@ export default function StockMovementForm({ inventory }: Props) {
           </Pressable>
         </View>
 
-        {/* Inventory batch */}
-        <BodyText
-          size={12}
-          weight="semibold"
-          tone={colors.text}
-          style={styles.label}
-        >
-          Select inventory batch *
+        <BodyText size={12} tone={colors.muted} style={styles.movementHint}>
+          {direction === "IN"
+            ? "Use Stock-In for Cocoons purchased from farmers or other incoming stock not already saved through Production. Add Production already creates its own Stock-In."
+            : "Use Stock-Out when Cocoons or Raw Silk are processed, transferred, distributed, or released."}
         </BodyText>
 
-        <TextInput
-          style={styles.input}
-          value={batchSearch}
-          onChangeText={setBatchSearch}
-          placeholder="Search batch or product"
-          placeholderTextColor="#9BA79D"
-          autoCorrect={false}
-          editable={!saving}
-        />
-
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          style={styles.batchScroll}
-          contentContainerStyle={styles.batchRow}
-        >
-          {filteredBatches.map((item) => {
-            const selected = item.id === selectedId;
-
-            return (
-              <Pressable
-                key={item.id}
-                onPress={() => {
-                  setSelectedId(item.id);
-                  setError("");
-                }}
-                disabled={saving}
-                style={[styles.batchButton, selected && styles.selectedBatch]}
-              >
-                <BodyText
-                  size={13}
-                  weight="bold"
-                  tone={selected ? colors.surface : colors.primary}
-                >
-                  {item.batchId}
-                </BodyText>
-
-                <BodyText
-                  size={11}
-                  tone={selected ? "#DBE9DD" : colors.muted}
-                  style={styles.batchCaption}
-                >
-                  {item.product}
-                </BodyText>
-              </Pressable>
-            );
-          })}
-
-          {filteredBatches.length === 0 && (
-            <BodyText size={12} tone={colors.muted}>
-              No matching batches
+        {/* Existing or new batch: available only for Stock-In */}
+        {direction === "IN" && (
+          <>
+            <BodyText
+              size={12}
+              weight="semibold"
+              tone={colors.text}
+              style={styles.label}
+            >
+              Receive into *
             </BodyText>
-          )}
-        </ScrollView>
 
-        {/* Selected batch */}
-        {selectedBatch && (
-          <View style={styles.selectedInfo}>
-            <BodyText size={12} tone={colors.secondary}>
-              Current available stock
+            <View style={styles.batchModeRow}>
+              {(["existing", "new"] as const).map((option) => (
+                <Pressable
+                  key={option}
+                  onPress={() => {
+                    setBatchMode(option);
+                    setError("");
+                  }}
+                  disabled={saving}
+                  style={[
+                    styles.batchModeButton,
+                    batchMode === option && styles.activeButton,
+                  ]}
+                >
+                  <BodyText
+                    size={12}
+                    weight="semibold"
+                    tone={
+                      batchMode === option ? colors.surface : colors.secondary
+                    }
+                  >
+                    {option === "existing" ? "Existing batch" : "New batch"}
+                  </BodyText>
+                </Pressable>
+              ))}
+            </View>
+          </>
+        )}
+
+        {!isNewBatch ? (
+          <>
+            {/* Inventory batch */}
+            <BodyText
+              size={12}
+              weight="semibold"
+              tone={colors.text}
+              style={styles.label}
+            >
+              Select inventory batch *
+            </BodyText>
+
+            <TextInput
+              style={styles.input}
+              value={batchSearch}
+              onChangeText={setBatchSearch}
+              placeholder="Search batch or product"
+              placeholderTextColor="#9BA79D"
+              autoCorrect={false}
+              editable={!saving}
+            />
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              style={styles.batchScroll}
+              contentContainerStyle={styles.batchRow}
+            >
+              {filteredBatches.map((item) => {
+                const selected = item.id === selectedId;
+
+                return (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => {
+                      setSelectedId(item.id);
+                      setError("");
+                    }}
+                    disabled={saving}
+                    style={[
+                      styles.batchButton,
+                      selected && styles.selectedBatch,
+                    ]}
+                  >
+                    <BodyText
+                      size={13}
+                      weight="bold"
+                      tone={selected ? colors.surface : colors.primary}
+                    >
+                      {item.batchId}
+                    </BodyText>
+
+                    <BodyText
+                      size={11}
+                      tone={selected ? "#DBE9DD" : colors.muted}
+                      style={styles.batchCaption}
+                    >
+                      {item.product}
+                    </BodyText>
+                  </Pressable>
+                );
+              })}
+
+              {filteredBatches.length === 0 && (
+                <BodyText size={12} tone={colors.muted}>
+                  No matching batches
+                </BodyText>
+              )}
+            </ScrollView>
+
+            {/* Selected batch */}
+            {selectedBatch && (
+              <View style={styles.selectedInfo}>
+                <BodyText size={12} tone={colors.secondary}>
+                  Current available stock
+                </BodyText>
+
+                <BodyText
+                  size={21}
+                  weight="bold"
+                  tone={colors.primary}
+                  style={styles.currentStock}
+                >
+                  {selectedBatch.quantityKg.toFixed(3)} kg
+                </BodyText>
+
+                <BodyText size={11} tone={colors.muted}>
+                  {selectedBatch.product} · {selectedBatch.storageLocation}
+                  {selectedBatch.isDemo ? " · Sample" : ""}
+                </BodyText>
+              </View>
+            )}
+          </>
+        ) : (
+          <>
+            {/* First receipt into a new inventory batch */}
+            <BodyText size={12} tone={colors.muted} style={styles.newBatchHint}>
+              Register the farmer purchase as a new batch. This creates both the
+              inventory balance and the Stock-In history, without adding
+              production.
             </BodyText>
 
             <BodyText
-              size={21}
-              weight="bold"
-              tone={colors.primary}
-              style={styles.currentStock}
+              size={12}
+              weight="semibold"
+              tone={colors.text}
+              style={styles.label}
             >
-              {selectedBatch.quantityKg.toFixed(3)} kg
+              New batch ID *
             </BodyText>
 
-            <BodyText size={11} tone={colors.muted}>
-              {selectedBatch.product} · {selectedBatch.storageLocation}
-              {selectedBatch.isDemo ? " · Sample" : ""}
+            <TextInput
+              style={styles.input}
+              value={newBatchId}
+              onChangeText={setNewBatchId}
+              placeholder="Example: COC-001"
+              placeholderTextColor="#9BA79D"
+              autoCapitalize="characters"
+              autoCorrect={false}
+              maxLength={40}
+              editable={!saving}
+            />
+
+            <BodyText size={11} tone={colors.muted} style={styles.newBatchHint}>
+              Use a unique batch ID that has not been registered before.
             </BodyText>
-          </View>
+
+            <BodyText
+              size={12}
+              weight="semibold"
+              tone={colors.text}
+              style={styles.label}
+            >
+              Product *
+            </BodyText>
+
+            <View style={styles.batchModeRow}>
+              {(["Cocoon", "Raw Silk"] as const).map((option) => (
+                <Pressable
+                  key={option}
+                  onPress={() => setNewProduct(option)}
+                  disabled={saving}
+                  style={[
+                    styles.batchModeButton,
+                    newProduct === option && styles.activeButton,
+                  ]}
+                >
+                  <BodyText
+                    size={12}
+                    weight="semibold"
+                    tone={
+                      newProduct === option ? colors.surface : colors.secondary
+                    }
+                  >
+                    {option}
+                  </BodyText>
+                </Pressable>
+              ))}
+            </View>
+
+            <BodyText
+              size={12}
+              weight="semibold"
+              tone={colors.text}
+              style={styles.label}
+            >
+              Storage location *
+            </BodyText>
+
+            <TextInput
+              style={styles.input}
+              value={newLocation}
+              onChangeText={setNewLocation}
+              placeholder="Example: Storage A"
+              placeholderTextColor="#9BA79D"
+              maxLength={100}
+              editable={!saving}
+            />
+
+            <View style={styles.newBatchSpacer} />
+          </>
         )}
 
         {/* Quantity */}
@@ -355,22 +559,23 @@ export default function StockMovementForm({ inventory }: Props) {
         />
 
         {/* Projected quantity */}
-        {projectedStock !== null && selectedBatch !== undefined && (
-          <View style={styles.preview}>
-            <BodyText size={12} tone={colors.secondary}>
-              Expected stock after transaction
-            </BodyText>
+        {projectedStock !== null &&
+          (isNewBatch || selectedBatch !== undefined) && (
+            <View style={styles.preview}>
+              <BodyText size={12} tone={colors.secondary}>
+                Expected stock after transaction
+              </BodyText>
 
-            <BodyText
-              size={19}
-              weight="bold"
-              tone={projectedStock >= 0 ? colors.primary : colors.danger}
-              style={styles.previewValue}
-            >
-              {projectedStock.toFixed(3)} kg
-            </BodyText>
-          </View>
-        )}
+              <BodyText
+                size={19}
+                weight="bold"
+                tone={projectedStock >= 0 ? colors.primary : colors.danger}
+                style={styles.previewValue}
+              >
+                {projectedStock.toFixed(3)} kg
+              </BodyText>
+            </View>
+          )}
 
         {/* Reason */}
         <BodyText
@@ -386,13 +591,24 @@ export default function StockMovementForm({ inventory }: Props) {
           style={[styles.input, styles.reasonInput]}
           value={reason}
           onChangeText={setReason}
-          placeholder="Enter the reason for this transaction"
+          placeholder={
+            direction === "IN"
+              ? "Example: Purchased from farmer - Juan Dela Cruz"
+              : "Example: Used for raw silk processing"
+          }
           placeholderTextColor="#9BA79D"
           multiline
           maxLength={160}
           textAlignVertical="top"
           editable={!saving}
         />
+
+        {direction === "IN" && (
+          <BodyText size={11} tone={colors.muted} style={styles.reasonHint}>
+            Include the supplier or farmer name in the reason if applicable. Do
+            not Stock-In quantities already saved through Add Production.
+          </BodyText>
+        )}
 
         {/* Validation error */}
         {error !== "" && (
@@ -412,7 +628,7 @@ export default function StockMovementForm({ inventory }: Props) {
         {/* Save button */}
         <Pressable
           onPress={confirmMovement}
-          disabled={saving || inventory.length === 0}
+          disabled={saving || (!isNewBatch && inventory.length === 0)}
           accessibilityRole="button"
           style={[styles.saveButton, saving && styles.disabledButton]}
         >
@@ -427,7 +643,7 @@ export default function StockMovementForm({ inventory }: Props) {
               />
 
               <BodyText size={14} weight="bold" tone={colors.surface}>
-                Record movement
+                {direction === "IN" ? "Record Stock-In" : "Record Stock-Out"}
               </BodyText>
             </>
           )}
@@ -440,6 +656,38 @@ export default function StockMovementForm({ inventory }: Props) {
 const styles = StyleSheet.create({
   form: {
     padding: 18,
+  },
+  movementHint: {
+    marginTop: -8,
+    marginBottom: 20,
+    lineHeight: 18,
+  },
+  batchModeRow: {
+    flexDirection: "row",
+    gap: 9,
+    marginBottom: 21,
+  },
+  batchModeButton: {
+    flex: 1,
+    minHeight: 46,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 8,
+    borderRadius: radius.small,
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderWidth: 1,
+  },
+  newBatchHint: {
+    marginBottom: 16,
+    lineHeight: 18,
+  },
+  newBatchSpacer: {
+    height: 20,
+  },
+  reasonHint: {
+    marginTop: 9,
+    lineHeight: 17,
   },
   label: {
     marginBottom: 9,

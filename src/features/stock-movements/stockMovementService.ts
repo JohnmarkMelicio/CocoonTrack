@@ -1,14 +1,14 @@
 import {
-    collection,
-    doc,
-    onSnapshot,
-    query,
-    runTransaction,
-    serverTimestamp,
-    Timestamp,
-    where,
-    type FirestoreError,
-    type Unsubscribe,
+  collection,
+  doc,
+  onSnapshot,
+  query,
+  runTransaction,
+  serverTimestamp,
+  Timestamp,
+  where,
+  type FirestoreError,
+  type Unsubscribe,
 } from "firebase/firestore";
 
 import { auth, db } from "@/services/firebase/config";
@@ -19,6 +19,15 @@ export type StockProduct = "Cocoon" | "Raw Silk";
 export interface StockMovementInput {
   inventoryId: string;
   direction: MovementDirection;
+  quantityKg: number;
+  reason: string;
+}
+
+// Register an external Stock-In directly into a new inventory batch.
+export interface NewBatchStockInInput {
+  batchId: string;
+  product: StockProduct;
+  storageLocation: string;
   quantityKg: number;
   reason: string;
 }
@@ -41,6 +50,30 @@ export interface StockMovementRecord {
 // Convert kilograms to three decimal places.
 function roundKg(value: number): number {
   return Math.round(value * 1000) / 1000;
+}
+
+function validateQuantity(quantity: number): number {
+  if (!Number.isFinite(quantity) || quantity < 0.001 || quantity > 100000000) {
+    throw new Error("Enter a valid quantity greater than zero.");
+  }
+
+  const rounded = roundKg(quantity);
+
+  if (Math.abs(rounded - quantity) > 0.0000001) {
+    throw new Error("Quantity can have up to three decimal places.");
+  }
+
+  return rounded;
+}
+
+function validateReason(reason: string): string {
+  const cleaned = reason.trim();
+
+  if (cleaned.length < 3 || cleaned.length > 160) {
+    throw new Error("Reason must contain 3 to 160 characters.");
+  }
+
+  return cleaned;
 }
 
 // Validate the requested stock movement.
@@ -82,6 +115,32 @@ function validateMovement(input: StockMovementInput) {
   };
 }
 
+// Validate a first receipt into a newly registered inventory batch.
+function validateNewBatchStockIn(input: NewBatchStockInInput) {
+  const batchId = input.batchId.trim().toUpperCase();
+  const storageLocation = input.storageLocation.trim();
+
+  if (!/^[A-Z0-9-]{3,40}$/.test(batchId)) {
+    throw new Error("Enter a batch ID with 3–40 letters, numbers, or hyphens.");
+  }
+
+  if (input.product !== "Cocoon" && input.product !== "Raw Silk") {
+    throw new Error("Select a valid product.");
+  }
+
+  if (!storageLocation || storageLocation.length > 100) {
+    throw new Error("Enter a storage location (up to 100 characters).");
+  }
+
+  return {
+    batchId,
+    product: input.product,
+    storageLocation,
+    quantityKg: validateQuantity(input.quantityKg),
+    reason: validateReason(input.reason),
+  };
+}
+
 // Safely read the signed-in Firebase account.
 function getCurrentUserId(): string {
   const user = auth.currentUser;
@@ -93,7 +152,7 @@ function getCurrentUserId(): string {
   return user.uid;
 }
 
-// Record Stock-In or Stock-Out atomically.
+// Record Stock-In or Stock-Out atomically for an existing inventory batch.
 export async function recordStockMovement(
   input: StockMovementInput,
 ): Promise<string> {
@@ -101,7 +160,6 @@ export async function recordStockMovement(
   const values = validateMovement(input);
 
   const inventoryRef = doc(db, "inventory", values.inventoryId);
-
   const movementRef = doc(collection(db, "stockMovements"));
 
   await runTransaction(db, async (transaction) => {
@@ -148,8 +206,7 @@ export async function recordStockMovement(
       throw new Error("The resulting inventory balance is invalid.");
     }
 
-    // Update the inventory balance and link its
-    // latest movement record.
+    // Update the inventory balance and link its latest movement record.
     transaction.update(inventoryRef, {
       quantityKg: newQuantityKg,
       lastMovementId: movementRef.id,
@@ -166,6 +223,69 @@ export async function recordStockMovement(
       quantityKg: values.quantityKg,
       previousQuantityKg,
       newQuantityKg,
+      reason: values.reason,
+      performedBy: userId,
+      createdAt: serverTimestamp(),
+    });
+  });
+
+  return movementRef.id;
+}
+
+// Create a new batch and its first Stock-In in the SAME transaction.
+// This is not a production event; no productionRecords document is created.
+export async function recordNewBatchStockIn(
+  input: NewBatchStockInInput,
+): Promise<string> {
+  const userId = getCurrentUserId();
+  const values = validateNewBatchStockIn(input);
+
+  const inventoryRef = doc(collection(db, "inventory"));
+  const batchKeyRef = doc(db, "inventoryBatchKeys", values.batchId);
+  const movementRef = doc(collection(db, "stockMovements"));
+
+  await runTransaction(db, async (transaction) => {
+    // The registry prevents duplicate batch IDs,
+    // including batches created through Production.
+    const existingBatchKey = await transaction.get(batchKeyRef);
+
+    if (existingBatchKey.exists()) {
+      throw new Error(
+        `Batch ${values.batchId} is already registered. Choose Existing batch instead.`,
+      );
+    }
+
+    // Starting balance equals the amount received from the farmer/supplier.
+    transaction.set(inventoryRef, {
+      batchId: values.batchId,
+      product: values.product,
+      quantityKg: values.quantityKg,
+      storageLocation: values.storageLocation,
+      isDemo: true,
+      createdAt: serverTimestamp(),
+      createdBy: userId,
+      lastUpdated: serverTimestamp(),
+      updatedBy: userId,
+      lastMovementId: movementRef.id,
+    });
+
+    // Reserve the batch ID using the same registry
+    // as Add Inventory and Production.
+    transaction.set(batchKeyRef, {
+      inventoryId: inventoryRef.id,
+      batchId: values.batchId,
+    });
+
+    // Record the first incoming movement;
+    // do not create a Production record.
+    transaction.set(movementRef, {
+      inventoryId: inventoryRef.id,
+      batchId: values.batchId,
+      product: values.product,
+      direction: "IN",
+      quantityKg: values.quantityKg,
+      previousQuantityKg: 0,
+      newQuantityKg: values.quantityKg,
       reason: values.reason,
       performedBy: userId,
       createdAt: serverTimestamp(),

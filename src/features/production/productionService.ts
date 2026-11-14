@@ -1,22 +1,21 @@
 import {
-    addDoc,
-    collection,
-    doc,
-    getDoc,
-    onSnapshot,
-    serverTimestamp,
-    Timestamp,
-    type FirestoreError,
-    type Unsubscribe,
+  collection,
+  doc,
+  onSnapshot,
+  Timestamp,
+  type FirestoreError,
+  type Unsubscribe,
 } from "firebase/firestore";
 
-import { auth, db } from "@/services/firebase/config";
+import { db } from "@/services/firebase/config";
 
 import type { InventoryProduct } from "@/features/inventory/inventoryService";
 
-// ==========================================
-// PRODUCTION RECORD TYPES
-// ==========================================
+import { createPendingProduction } from "@/features/production/productionWorkflowService";
+
+export type ProductionStatus = "pending" | "received" | "legacy";
+
+export type ProductionBatchMode = "existing" | "new" | "legacy";
 
 export interface ProductionRecord {
   id: string;
@@ -29,8 +28,16 @@ export interface ProductionRecord {
   recordedBy: string;
   createdAt: string;
   isDemo: boolean;
+
+  status: ProductionStatus;
+  batchMode: ProductionBatchMode;
+  storageLocation: string;
+  movementId: string;
+  receivedBy: string;
+  receivedAt: string;
 }
 
+// Retained for compatibility with older imports.
 export interface ProductionFormInput {
   inventoryId: string;
   batchId: string;
@@ -40,23 +47,17 @@ export interface ProductionFormInput {
   notes: string;
 }
 
-// ==========================================
-// HELPER FUNCTIONS
-// ==========================================
-
-// Format a timestamp as a Philippine calendar date.
-function formatProductionDate(value: unknown): string {
+function formatDate(value: unknown): string {
   if (!(value instanceof Timestamp)) {
     return "";
   }
 
-  const date = new Date(value.toMillis() + 8 * 60 * 60 * 1000);
-
-  return date.toISOString().slice(0, 10);
+  return new Date(value.toMillis() + 8 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
 }
 
-// Format when the production record was created.
-function formatCreatedAt(value: unknown): string {
+function formatDateTime(value: unknown): string {
   if (!(value instanceof Timestamp)) {
     return "Pending";
   }
@@ -71,71 +72,7 @@ function formatCreatedAt(value: unknown): string {
   });
 }
 
-// Validate a date in YYYY-MM-DD format.
-function parseProductionDate(dateValue: string): Date {
-  const date = dateValue.trim();
-
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    throw new Error("Production date must use YYYY-MM-DD format.");
-  }
-
-  const [year, month, day] = date.split("-").map(Number);
-
-  const calendarCheck = new Date(Date.UTC(year, month - 1, day));
-
-  if (
-    calendarCheck.getUTCFullYear() !== year ||
-    calendarCheck.getUTCMonth() !== month - 1 ||
-    calendarCheck.getUTCDate() !== day
-  ) {
-    throw new Error("Please enter a valid production date.");
-  }
-
-  // Interpret the date as midnight in the Philippines.
-  const productionDate = new Date(`${date}T00:00:00+08:00`);
-
-  if (productionDate.getTime() > Date.now()) {
-    throw new Error("Production date cannot be in the future.");
-  }
-
-  return productionDate;
-}
-
-// Validate production quantity.
-function validateQuantity(quantity: number): number {
-  if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 100000000) {
-    throw new Error("Enter a valid production quantity greater than zero.");
-  }
-
-  const rounded = Math.round(quantity * 1000) / 1000;
-
-  if (Math.abs(rounded - quantity) > 0.0000001) {
-    throw new Error("Quantity can contain up to three decimal places.");
-  }
-
-  if (rounded <= 0) {
-    throw new Error("Minimum production quantity is 0.001 kg.");
-  }
-
-  return rounded;
-}
-
-// Retrieve the currently signed-in user.
-function requireAuthenticatedUser(): string {
-  const user = auth.currentUser;
-
-  if (!user) {
-    throw new Error("You must be signed in to add production records.");
-  }
-
-  return user.uid;
-}
-
-// ==========================================
-// FIRESTORE DOCUMENT CONVERSION
-// ==========================================
-
-function mapProductionRecord(
+function mapProduction(
   id: string,
   data: Record<string, unknown>,
 ): ProductionRecord | null {
@@ -150,9 +87,18 @@ function mapProductionRecord(
     typeof data.recordedBy !== "string"
   ) {
     console.warn("Invalid production record:", id);
-
     return null;
   }
+
+  const status: ProductionStatus =
+    data.status === "pending" || data.status === "received"
+      ? data.status
+      : "legacy";
+
+  const batchMode: ProductionBatchMode =
+    data.batchMode === "existing" || data.batchMode === "new"
+      ? data.batchMode
+      : "legacy";
 
   return {
     id,
@@ -160,111 +106,55 @@ function mapProductionRecord(
     batchId: data.batchId,
     product: data.product,
     quantityProducedKg: data.quantityProducedKg,
-    productionDate: formatProductionDate(data.productionDate),
+    productionDate: formatDate(data.productionDate),
     notes: data.notes,
     recordedBy: data.recordedBy,
-    createdAt: formatCreatedAt(data.createdAt),
+    createdAt: formatDateTime(data.createdAt),
     isDemo: data.isDemo === true,
+    status,
+    batchMode,
+    storageLocation:
+      typeof data.storageLocation === "string" ? data.storageLocation : "",
+    movementId: typeof data.movementId === "string" ? data.movementId : "",
+    receivedBy: typeof data.receivedBy === "string" ? data.receivedBy : "",
+    receivedAt: data.receivedAt ? formatDateTime(data.receivedAt) : "",
   };
 }
 
-// ==========================================
-// ADD PRODUCTION RECORD
-// ==========================================
-
+// Compatibility wrapper.
+// All NEW records will use Pending status.
 export async function addProductionRecord(
   input: ProductionFormInput,
 ): Promise<string> {
-  const userId = requireAuthenticatedUser();
-
-  const inventoryId = input.inventoryId.trim();
-  const batchId = input.batchId.trim().toUpperCase();
-  const notes = input.notes.trim();
-
-  if (!inventoryId) {
-    throw new Error("Please select an inventory batch.");
-  }
-
-  if (!/^[A-Z0-9-]{3,40}$/.test(batchId)) {
-    throw new Error("Invalid batch ID.");
-  }
-
-  if (input.product !== "Cocoon" && input.product !== "Raw Silk") {
-    throw new Error("Invalid product.");
-  }
-
-  if (notes.length > 300) {
-    throw new Error("Notes cannot exceed 300 characters.");
-  }
-
-  const quantityProducedKg = validateQuantity(input.quantityProducedKg);
-
-  const productionDate = parseProductionDate(input.productionDate);
-
-  // Verify that the referenced inventory batch exists.
-  const inventoryReference = doc(db, "inventory", inventoryId);
-
-  const inventorySnapshot = await getDoc(inventoryReference);
-
-  if (!inventorySnapshot.exists()) {
-    throw new Error("The selected inventory batch does not exist.");
-  }
-
-  const inventoryData = inventorySnapshot.data();
-
-  if (
-    inventoryData.batchId !== batchId ||
-    inventoryData.product !== input.product
-  ) {
-    throw new Error("The selected batch and product do not match.");
-  }
-
-  // Save the production record to Cloud Firestore.
-  const productionReference = await addDoc(
-    collection(db, "productionRecords"),
-    {
-      inventoryId,
-      batchId,
-      product: input.product,
-      quantityProducedKg,
-      productionDate: Timestamp.fromDate(productionDate),
-      notes,
-      recordedBy: userId,
-      createdAt: serverTimestamp(),
-      isDemo: true,
-    },
-  );
-
-  // Only the production record is created.
-  // Inventory quantities are not changed here.
-
-  return productionReference.id;
+  return createPendingProduction({
+    batchMode: "existing",
+    inventoryId: input.inventoryId,
+    batchId: input.batchId,
+    product: input.product,
+    quantityProducedKg: input.quantityProducedKg,
+    productionDate: input.productionDate,
+    notes: input.notes,
+    storageLocation: "",
+  });
 }
-
-// ==========================================
-// LISTEN TO ALL PRODUCTION RECORDS
-// ==========================================
 
 export function subscribeToProductionRecords(
   onData: (records: ProductionRecord[]) => void,
   onError: (error: FirestoreError) => void,
 ): Unsubscribe {
-  const productionReference = collection(db, "productionRecords");
-
   return onSnapshot(
-    productionReference,
+    collection(db, "productionRecords"),
     (snapshot) => {
       const records: ProductionRecord[] = [];
 
       snapshot.forEach((document) => {
-        const record = mapProductionRecord(document.id, document.data());
+        const record = mapProduction(document.id, document.data());
 
         if (record) {
           records.push(record);
         }
       });
 
-      // Most recent production dates appear first.
       records.sort((a, b) => b.productionDate.localeCompare(a.productionDate));
 
       onData(records);
@@ -273,28 +163,20 @@ export function subscribeToProductionRecords(
   );
 }
 
-// ==========================================
-// LISTEN TO ONE PRODUCTION RECORD
-// ==========================================
-
 export function subscribeToProductionRecord(
-  recordId: string,
+  id: string,
   onData: (record: ProductionRecord | null) => void,
   onError: (error: FirestoreError) => void,
 ): Unsubscribe {
-  const productionReference = doc(db, "productionRecords", recordId);
-
   return onSnapshot(
-    productionReference,
+    doc(db, "productionRecords", id),
     (snapshot) => {
       if (!snapshot.exists()) {
         onData(null);
         return;
       }
 
-      const record = mapProductionRecord(snapshot.id, snapshot.data());
-
-      onData(record);
+      onData(mapProduction(snapshot.id, snapshot.data()));
     },
     onError,
   );

@@ -1,70 +1,134 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import {
-    ActivityIndicator,
-    Alert,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    TextInput,
-    View,
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
 } from "react-native";
 
-import Ionicons from "@expo/vector-icons/Ionicons";
 import { router } from "expo-router";
+
+import Ionicons from "@expo/vector-icons/Ionicons";
 
 import { BodyText, Page, Surface } from "@/components/ui/kit";
 
-import type { InventoryRecord } from "@/features/inventory/inventoryService";
+import type {
+  InventoryProduct,
+  InventoryRecord,
+} from "@/features/inventory/inventoryService";
 
-import type { ProductionFormInput } from "@/features/production/productionService";
+import type {
+  NewProductionInput,
+  ProductionBatchMode,
+} from "@/features/production/productionWorkflowService";
 
-import { colors, fonts, radius } from "@/theme/tokens";
+import { colors, radius } from "@/theme/tokens";
+
+// ==========================================
+// TYPES
+// ==========================================
+
+interface ProductionSaveResult {
+  id: string;
+  receiptConfirmed: boolean;
+  receiptError?: string;
+}
 
 interface Props {
   inventory: InventoryRecord[];
-  onSave: (values: ProductionFormInput) => Promise<void>;
+  onSave: (input: NewProductionInput) => Promise<ProductionSaveResult>;
 }
 
-// Get today's calendar date in the Philippines.
-function getPhilippineDate(): string {
-  const philippineTime = new Date(Date.now() + 8 * 60 * 60 * 1000);
+// ==========================================
+// HELPER
+// ==========================================
 
-  return philippineTime.toISOString().slice(0, 10);
+function todayPH(): string {
+  return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
+
+// ==========================================
+// PRODUCTION FORM
+// ==========================================
 
 export default function ProductionForm({ inventory, onSave }: Props) {
-  const [selectedId, setSelectedId] = useState("");
-  const [batchSearch, setBatchSearch] = useState("");
+  const [mode, setMode] = useState<ProductionBatchMode>("existing");
 
-  const [productionDate, setProductionDate] = useState(getPhilippineDate);
+  const [selectedId, setSelectedId] = useState("");
+
+  const [search, setSearch] = useState("");
+
+  const [product, setProduct] = useState<InventoryProduct>("Cocoon");
+
+  const [newBatchId, setNewBatchId] = useState("");
+
+  const [location, setLocation] = useState("");
+
+  const [date, setDate] = useState(todayPH);
 
   const [quantity, setQuantity] = useState("");
+
   const [notes, setNotes] = useState("");
 
   const [saving, setSaving] = useState(false);
+
   const [error, setError] = useState("");
 
-  // Selected inventory batch.
+  // Prevent rapid double-taps.
+  const submittingRef = useRef(false);
+
+  // ========================================
+  // SELECTED INVENTORY BATCH
+  // ========================================
+
   const selectedBatch = inventory.find((item) => item.id === selectedId);
 
-  // Search available batches.
-  const filteredBatches = useMemo(() => {
-    const keyword = batchSearch.trim().toLowerCase();
+  const filtered = useMemo(() => {
+    const keyword = search.trim().toLowerCase();
 
     return inventory.filter((item) =>
       [item.batchId, item.product, item.storageLocation].some((value) =>
         value.toLowerCase().includes(keyword),
       ),
     );
-  }, [inventory, batchSearch]);
+  }, [inventory, search]);
 
-  function validateForm(): ProductionFormInput | null {
+  // ========================================
+  // VALIDATION
+  // ========================================
+
+  function buildInput(): NewProductionInput | null {
     setError("");
 
-    if (!selectedBatch) {
-      setError("Please select an inventory batch.");
-      return null;
+    let batchId = "";
+    let inventoryId = "";
+    let selectedProduct = product;
+
+    if (mode === "existing") {
+      if (!selectedBatch) {
+        setError("Select an inventory batch.");
+        return null;
+      }
+
+      inventoryId = selectedBatch.id;
+      batchId = selectedBatch.batchId;
+      selectedProduct = selectedBatch.product;
+    } else {
+      batchId = newBatchId.trim().toUpperCase();
+
+      if (!/^[A-Z0-9-]{3,40}$/.test(batchId)) {
+        setError("Enter a valid unique batch ID.");
+        return null;
+      }
+
+      if (location.trim().length === 0 || location.trim().length > 100) {
+        setError("Enter a storage location.");
+        return null;
+      }
     }
 
     const quantityText = quantity.trim();
@@ -74,126 +138,101 @@ export default function ProductionForm({ inventory, onSave }: Props) {
       return null;
     }
 
-    const quantityValue = Number(quantityText);
+    const amount = Number(quantityText);
 
-    if (
-      !Number.isFinite(quantityValue) ||
-      quantityValue < 0.001 ||
-      quantityValue > 100000000
-    ) {
+    if (!Number.isFinite(amount) || amount < 0.001 || amount > 100000000) {
       setError("Enter a valid production quantity.");
       return null;
     }
 
-    const dateText = productionDate.trim();
-
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateText)) {
-      setError("Enter the date using YYYY-MM-DD format.");
-      return null;
-    }
-
-    if (notes.trim().length > 300) {
-      setError("Notes cannot exceed 300 characters.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date.trim())) {
+      setError("Use YYYY-MM-DD for the production date.");
       return null;
     }
 
     return {
-      inventoryId: selectedBatch.id,
-      batchId: selectedBatch.batchId,
-      product: selectedBatch.product,
-      quantityProducedKg: quantityValue,
-      productionDate: dateText,
+      batchMode: mode,
+      inventoryId,
+      batchId,
+      product: selectedProduct,
+      storageLocation: mode === "new" ? location.trim() : "",
+      productionDate: date.trim(),
+      quantityProducedKg: amount,
       notes: notes.trim(),
     };
   }
 
-  // Save the record to Firestore.
-  async function saveRecord(values: ProductionFormInput) {
-    if (saving) return;
+  // ========================================
+  // SAVE EVERYTHING AUTOMATICALLY
+  // ========================================
 
+  async function saveProduction() {
+    if (submittingRef.current) return;
+
+    const input = buildInput();
+
+    if (!input) return;
+
+    submittingRef.current = true;
     setSaving(true);
     setError("");
 
     try {
-      await onSave(values);
+      // Save production and automatically receive it.
+      const result = await onSave(input);
 
-      Alert.alert(
-        "Production recorded",
-        "The production record was saved successfully.",
-        [
-          {
-            text: "View records",
-            onPress: () => {
-              router.replace("/(tabs)/production");
-            },
-          },
-        ],
-      );
-    } catch (caughtError: unknown) {
-      console.error("Production save error:", caughtError);
+      if (!result.receiptConfirmed) {
+        Alert.alert(
+          "Production saved as Pending",
+          "The production record was saved, but Inventory was not updated.\n\n" +
+            "Open Production Details and tap Confirm receipt to retry.\n\n" +
+            (result.receiptError || ""),
+        );
+      }
 
+      // Always open the saved production record.
+      // This avoids entering the same quantity twice.
+      router.replace({
+        pathname: "/production/[id]",
+        params: {
+          id: result.id,
+        },
+      });
+    } catch (caught: unknown) {
       const message =
-        caughtError instanceof Error
-          ? caughtError.message
-          : "Unable to save the production record.";
+        caught instanceof Error ? caught.message : "Unable to save production.";
 
       setError(
-        message.includes("permission")
-          ? "Permission denied. Only authorized administrators can add production records."
+        message.toLowerCase().includes("permission")
+          ? "Permission denied. Only administrators can record production."
           : message,
       );
     } finally {
+      submittingRef.current = false;
       setSaving(false);
     }
   }
 
-  // Ask for confirmation before saving.
-  function confirmSave() {
-    if (saving) return;
-
-    const values = validateForm();
-
-    if (!values) return;
-
-    Alert.alert(
-      "Confirm production record",
-      `Product: ${values.product}\n` +
-        `Batch: ${values.batchId}\n` +
-        `Date: ${values.productionDate}\n` +
-        `Quantity: ${values.quantityProducedKg} kg\n\n` +
-        "Save this production record?",
-      [
-        {
-          text: "Cancel",
-          style: "cancel",
-        },
-        {
-          text: "Confirm",
-          onPress: () => {
-            void saveRecord(values);
-          },
-        },
-      ],
-    );
-  }
+  // ========================================
+  // USER INTERFACE
+  // ========================================
 
   return (
     <Page>
-      {/* Back navigation */}
+      {/* Back */}
       <Pressable
-        style={styles.backButton}
+        style={styles.back}
         onPress={() => router.back()}
         disabled={saving}
-        accessibilityRole="button"
       >
-        <Ionicons name="arrow-back" size={21} color={colors.primary} />
+        <Ionicons name="arrow-back" size={20} color={colors.primary} />
 
         <BodyText size={13} weight="semibold" tone={colors.primary}>
           Production
         </BodyText>
       </Pressable>
 
-      {/* Page heading */}
+      {/* Heading */}
       <BodyText size={13} weight="semibold" tone={colors.secondary}>
         CocoonTrack
       </BodyText>
@@ -202,126 +241,208 @@ export default function ProductionForm({ inventory, onSave }: Props) {
         size={27}
         weight="bold"
         tone={colors.primary}
-        style={styles.pageTitle}
+        style={styles.title}
       >
         Add production
       </BodyText>
 
       <BodyText size={13} tone={colors.muted} style={styles.subtitle}>
-        Record cocoon or raw silk production.
+        Record finished Cocoon or Raw Silk production.
       </BodyText>
 
-      {/* Production form */}
-      <Surface style={styles.formCard}>
+      <Surface style={styles.form}>
         <BodyText
           size={16}
           weight="bold"
           tone={colors.primary}
-          style={styles.formTitle}
+          style={styles.heading}
         >
           Production information
         </BodyText>
 
-        {/* Batch selection */}
+        {/* Batch type */}
         <BodyText
           size={12}
           weight="semibold"
           tone={colors.text}
           style={styles.label}
         >
-          Select inventory batch *
+          Batch type *
         </BodyText>
 
-        <View style={styles.searchBox}>
-          <Ionicons name="search-outline" size={19} color={colors.muted} />
-
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Search batch or product"
-            placeholderTextColor="#9BA79D"
-            value={batchSearch}
-            onChangeText={setBatchSearch}
-            editable={!saving}
-            autoCorrect={false}
-          />
+        <View style={styles.options}>
+          {(["existing", "new"] as const).map((option) => (
+            <Pressable
+              key={option}
+              disabled={saving}
+              onPress={() => {
+                setMode(option);
+                setError("");
+              }}
+              style={[styles.option, mode === option && styles.selected]}
+            >
+              <BodyText
+                size={12}
+                weight="semibold"
+                tone={mode === option ? colors.surface : colors.secondary}
+              >
+                {option === "existing" ? "Existing batch" : "New batch"}
+              </BodyText>
+            </Pressable>
+          ))}
         </View>
 
-        <ScrollView
-          horizontal
-          keyboardShouldPersistTaps="handled"
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.batchRow}
-          style={styles.batchScroll}
-        >
-          {filteredBatches.map((item) => {
-            const selected = selectedId === item.id;
-
-            return (
-              <Pressable
-                key={item.id}
-                disabled={saving}
-                onPress={() => {
-                  setSelectedId(item.id);
-                  setError("");
-                }}
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                style={[styles.batchButton, selected && styles.selectedBatch]}
-              >
-                <BodyText
-                  size={13}
-                  weight="bold"
-                  tone={selected ? colors.surface : colors.primary}
-                >
-                  {item.batchId}
-                </BodyText>
-
-                <BodyText
-                  size={11}
-                  tone={selected ? "#DCE9DC" : colors.muted}
-                  style={styles.batchCaption}
-                >
-                  {item.product}
-                </BodyText>
-              </Pressable>
-            );
-          })}
-
-          {filteredBatches.length === 0 && (
-            <BodyText size={12} tone={colors.muted}>
-              No matching inventory batches
-            </BodyText>
-          )}
-        </ScrollView>
-
-        {/* Selected product information */}
-        {selectedBatch && (
-          <View style={styles.selectedInfo}>
-            <View style={styles.selectedHeader}>
-              <Ionicons
-                name={
-                  selectedBatch.product === "Cocoon"
-                    ? "leaf-outline"
-                    : "layers-outline"
-                }
-                size={22}
-                color={colors.secondary}
-              />
-
-              <BodyText size={13} weight="semibold" tone={colors.primary}>
-                {selectedBatch.product}
-              </BodyText>
-            </View>
-
+        {/* Existing batch */}
+        {mode === "existing" ? (
+          <>
             <BodyText
               size={12}
-              tone={colors.muted}
-              style={styles.selectedCaption}
+              weight="semibold"
+              tone={colors.text}
+              style={styles.label}
             >
-              {selectedBatch.batchId} · {selectedBatch.storageLocation}
-              {selectedBatch.isDemo ? " · Sample" : ""}
+              Select inventory batch *
             </BodyText>
-          </View>
+
+            <TextInput
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Search batch or product"
+              placeholderTextColor="#9BA79D"
+              autoCorrect={false}
+              editable={!saving}
+              style={styles.input}
+            />
+
+            <ScrollView
+              horizontal
+              keyboardShouldPersistTaps="handled"
+              showsHorizontalScrollIndicator={false}
+              style={styles.batchScroll}
+              contentContainerStyle={styles.batchOptions}
+            >
+              {filtered.map((item) => (
+                <Pressable
+                  key={item.id}
+                  disabled={saving}
+                  onPress={() => setSelectedId(item.id)}
+                  style={[
+                    styles.batchChip,
+                    selectedId === item.id && styles.selected,
+                  ]}
+                >
+                  <BodyText
+                    size={13}
+                    weight="semibold"
+                    tone={
+                      selectedId === item.id ? colors.surface : colors.primary
+                    }
+                  >
+                    {item.batchId}
+                  </BodyText>
+
+                  <BodyText
+                    size={11}
+                    tone={
+                      selectedId === item.id ? colors.surface : colors.muted
+                    }
+                  >
+                    {item.product}
+                  </BodyText>
+                </Pressable>
+              ))}
+            </ScrollView>
+
+            {selectedBatch && (
+              <View style={styles.selectionInfo}>
+                <BodyText size={13} weight="semibold" tone={colors.primary}>
+                  {selectedBatch.product} · {selectedBatch.batchId}
+                </BodyText>
+
+                <BodyText
+                  size={12}
+                  tone={colors.muted}
+                  style={styles.selectionSub}
+                >
+                  Current stock: {selectedBatch.quantityKg.toFixed(3)} kg
+                </BodyText>
+              </View>
+            )}
+          </>
+        ) : (
+          <>
+            {/* Product */}
+            <BodyText
+              size={12}
+              weight="semibold"
+              tone={colors.text}
+              style={styles.label}
+            >
+              Product *
+            </BodyText>
+
+            <View style={styles.options}>
+              {(["Cocoon", "Raw Silk"] as const).map((option) => (
+                <Pressable
+                  key={option}
+                  disabled={saving}
+                  onPress={() => setProduct(option)}
+                  style={[styles.option, product === option && styles.selected]}
+                >
+                  <BodyText
+                    size={12}
+                    weight="semibold"
+                    tone={
+                      product === option ? colors.surface : colors.secondary
+                    }
+                  >
+                    {option}
+                  </BodyText>
+                </Pressable>
+              ))}
+            </View>
+
+            {/* New batch ID */}
+            <BodyText
+              size={12}
+              weight="semibold"
+              tone={colors.text}
+              style={styles.label}
+            >
+              New batch ID *
+            </BodyText>
+
+            <TextInput
+              value={newBatchId}
+              onChangeText={setNewBatchId}
+              placeholder="Example: COC-003"
+              placeholderTextColor="#9BA79D"
+              autoCapitalize="characters"
+              editable={!saving}
+              maxLength={40}
+              style={styles.input}
+            />
+
+            {/* Storage location */}
+            <BodyText
+              size={12}
+              weight="semibold"
+              tone={colors.text}
+              style={styles.label}
+            >
+              Storage location *
+            </BodyText>
+
+            <TextInput
+              value={location}
+              onChangeText={setLocation}
+              placeholder="Example: Storage A"
+              placeholderTextColor="#9BA79D"
+              editable={!saving}
+              maxLength={100}
+              style={styles.input}
+            />
+          </>
         )}
 
         {/* Production date */}
@@ -334,28 +455,15 @@ export default function ProductionForm({ inventory, onSave }: Props) {
           Production date *
         </BodyText>
 
-        <View style={styles.dateRow}>
-          <Ionicons
-            name="calendar-outline"
-            size={19}
-            color={colors.secondary}
-          />
-
-          <TextInput
-            value={productionDate}
-            onChangeText={setProductionDate}
-            placeholder="YYYY-MM-DD"
-            placeholderTextColor="#9BA79D"
-            maxLength={10}
-            autoCapitalize="none"
-            editable={!saving}
-            style={styles.dateInput}
-          />
-        </View>
-
-        <BodyText size={11} tone={colors.muted} style={styles.helper}>
-          Use YYYY-MM-DD. Future dates are not allowed.
-        </BodyText>
+        <TextInput
+          value={date}
+          onChangeText={setDate}
+          placeholder="YYYY-MM-DD"
+          placeholderTextColor="#9BA79D"
+          editable={!saving}
+          maxLength={10}
+          style={styles.input}
+        />
 
         {/* Quantity */}
         <BodyText
@@ -372,14 +480,10 @@ export default function ProductionForm({ inventory, onSave }: Props) {
           onChangeText={setQuantity}
           placeholder="Example: 5.000"
           placeholderTextColor="#9BA79D"
-          keyboardType="decimal-pad"
           editable={!saving}
+          keyboardType="decimal-pad"
           style={styles.input}
         />
-
-        <BodyText size={11} tone={colors.muted} style={styles.helper}>
-          Enter the produced amount in kilograms.
-        </BodyText>
 
         {/* Notes */}
         <BodyText
@@ -394,44 +498,58 @@ export default function ProductionForm({ inventory, onSave }: Props) {
         <TextInput
           value={notes}
           onChangeText={setNotes}
-          placeholder="Enter additional production details"
+          placeholder="Optional notes"
           placeholderTextColor="#9BA79D"
+          editable={!saving}
           maxLength={300}
           multiline
           textAlignVertical="top"
-          editable={!saving}
-          style={[styles.input, styles.notesInput]}
+          style={[styles.input, styles.notes]}
         />
-
-        <BodyText size={11} tone={colors.muted} style={styles.helper}>
-          Optional · Maximum 300 characters
-        </BodyText>
       </Surface>
 
-      {/* Validation or Firebase errors */}
-      {error !== "" && (
-        <View style={styles.errorBox}>
-          <Ionicons
-            name="alert-circle-outline"
-            size={19}
-            color={colors.danger}
-          />
+      {/* Automatic update information */}
+      <View style={styles.information}>
+        <Ionicons
+          name="information-circle-outline"
+          size={20}
+          color={colors.secondary}
+        />
 
-          <BodyText size={12} tone={colors.danger} style={styles.errorText}>
-            {error}
-          </BodyText>
-        </View>
+        <BodyText
+          size={12}
+          tone={colors.secondary}
+          style={styles.informationText}
+        >
+          Saving finished production automatically updates Inventory and creates
+          a Stock-In transaction. If receipt fails, the record remains Pending
+          for retry.
+        </BodyText>
+      </View>
+
+      {/* Error */}
+      {error !== "" && (
+        <BodyText size={12} tone={colors.danger} style={styles.error}>
+          {error}
+        </BodyText>
       )}
 
-      {/* Save */}
+      {/* SINGLE SAVE BUTTON */}
       <Pressable
-        style={[styles.saveButton, saving && styles.disabledButton]}
-        onPress={confirmSave}
-        disabled={saving || inventory.length === 0}
-        accessibilityRole="button"
+        disabled={saving}
+        onPress={() => {
+          void saveProduction();
+        }}
+        style={[styles.saveButton, saving && styles.disabled]}
       >
         {saving ? (
-          <ActivityIndicator color={colors.surface} />
+          <>
+            <ActivityIndicator color={colors.surface} />
+
+            <BodyText size={13} weight="semibold" tone={colors.surface}>
+              Saving production...
+            </BodyText>
+          </>
         ) : (
           <>
             <Ionicons
@@ -446,168 +564,147 @@ export default function ProductionForm({ inventory, onSave }: Props) {
           </>
         )}
       </Pressable>
-
-      {/* Cancel */}
-      <Pressable
-        style={styles.cancelButton}
-        disabled={saving}
-        onPress={() => router.back()}
-      >
-        <BodyText size={13} weight="semibold" tone={colors.secondary}>
-          Cancel
-        </BodyText>
-      </Pressable>
     </Page>
   );
 }
 
+// ==========================================
+// STYLES
+// ==========================================
+
 const styles = StyleSheet.create({
-  backButton: {
+  back: {
     flexDirection: "row",
     alignItems: "center",
     gap: 9,
-    alignSelf: "flex-start",
-    marginBottom: 26,
+    marginBottom: 25,
   },
-  pageTitle: {
-    letterSpacing: -0.6,
+
+  title: {
     marginTop: 5,
   },
+
   subtitle: {
     marginTop: 7,
     marginBottom: 24,
   },
-  formCard: {
+
+  form: {
     padding: 18,
   },
-  formTitle: {
-    marginBottom: 22,
+
+  heading: {
+    marginBottom: 20,
   },
+
   label: {
     marginBottom: 9,
   },
-  searchBox: {
+
+  options: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    height: 50,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.small,
-    paddingHorizontal: 13,
-  },
-  searchInput: {
-    flex: 1,
-    height: "100%",
-    fontSize: 13,
-    fontFamily: fonts.regular,
-    color: colors.text,
-  },
-  batchScroll: {
-    marginTop: 12,
-    marginBottom: 22,
-  },
-  batchRow: {
     gap: 9,
-    paddingRight: 8,
+    marginBottom: 21,
   },
-  batchButton: {
-    minWidth: 116,
-    paddingHorizontal: 15,
-    paddingVertical: 12,
+
+  option: {
+    flex: 1,
+    minHeight: 48,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: radius.small,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radius.small,
     backgroundColor: colors.surface,
+    paddingHorizontal: 7,
   },
-  selectedBatch: {
+
+  selected: {
     backgroundColor: colors.primary,
     borderColor: colors.primary,
   },
-  batchCaption: {
-    marginTop: 4,
-  },
-  selectedInfo: {
-    padding: 14,
-    borderRadius: radius.small,
-    backgroundColor: colors.primarySoft,
-    marginBottom: 21,
-  },
-  selectedHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  selectedCaption: {
-    marginTop: 8,
-  },
-  dateRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
+
+  input: {
     height: 50,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.small,
-    paddingHorizontal: 13,
     backgroundColor: colors.surface,
-  },
-  dateInput: {
-    flex: 1,
-    fontFamily: fonts.regular,
+    paddingHorizontal: 13,
+    marginBottom: 20,
     fontSize: 13,
     color: colors.text,
   },
-  input: {
-    minHeight: 50,
+
+  batchScroll: {
+    marginTop: 3,
+    marginBottom: 20,
+  },
+
+  batchOptions: {
+    gap: 9,
+    paddingRight: 8,
+  },
+
+  batchChip: {
+    minWidth: 113,
+    minHeight: 56,
+    borderRadius: radius.small,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radius.small,
-    backgroundColor: colors.surface,
+    justifyContent: "center",
     paddingHorizontal: 13,
-    fontFamily: fonts.regular,
-    fontSize: 13,
-    color: colors.text,
+    gap: 4,
   },
-  notesInput: {
-    height: 100,
-    paddingTop: 13,
-    paddingBottom: 13,
-  },
-  helper: {
-    marginTop: 7,
+
+  selectionInfo: {
+    backgroundColor: colors.primarySoft,
+    padding: 14,
+    borderRadius: radius.small,
     marginBottom: 20,
-    lineHeight: 18,
   },
-  errorBox: {
+
+  selectionSub: {
+    marginTop: 6,
+  },
+
+  notes: {
+    height: 95,
+    paddingTop: 13,
+  },
+
+  information: {
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 9,
     padding: 14,
-    marginTop: 16,
-    backgroundColor: "#FBEAEA",
+    marginTop: 18,
     borderRadius: radius.small,
+    backgroundColor: colors.primarySoft,
   },
-  errorText: {
+
+  informationText: {
     flex: 1,
     lineHeight: 19,
   },
+
+  error: {
+    marginTop: 15,
+  },
+
   saveButton: {
-    height: 54,
-    marginTop: 22,
+    minHeight: 54,
     borderRadius: radius.small,
     backgroundColor: colors.primary,
-    flexDirection: "row",
+    alignItems: "center",
     justifyContent: "center",
-    alignItems: "center",
-    gap: 9,
-  },
-  disabledButton: {
-    opacity: 0.6,
-  },
-  cancelButton: {
-    alignItems: "center",
-    paddingVertical: 18,
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 19,
     marginBottom: 12,
+  },
+
+  disabled: {
+    opacity: 0.6,
   },
 });

@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 
-import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  StyleSheet,
+  View,
+} from "react-native";
 
 import { router, useLocalSearchParams } from "expo-router";
 
@@ -8,33 +14,26 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 
 import { doc, getDoc } from "firebase/firestore";
 
-import { db } from "@/services/firebase/config";
-
 import { BodyText, Page, Surface } from "@/components/ui/kit";
+
+import { useAuth } from "@/features/auth/AuthProvider";
+
+import { subscribeToInventoryAdmin } from "@/features/inventory/inventoryService";
 
 import {
   subscribeToProductionRecord,
   type ProductionRecord,
 } from "@/features/production/productionService";
 
+import { confirmProductionReceipt } from "@/features/production/productionWorkflowService";
+
+import { db } from "@/services/firebase/config";
 import { colors, radius } from "@/theme/tokens";
 
-// ==========================================
-// REUSABLE INFORMATION ROW
-// ==========================================
-
-function InformationRow({
-  label,
-  value,
-  last = false,
-}: {
-  label: string;
-  value: string;
-  last?: boolean;
-}) {
+function InfoRow({ label, value }: { label: string; value: string }) {
   return (
-    <View style={[styles.informationRow, last && styles.lastRow]}>
-      <BodyText size={12} tone={colors.muted} style={styles.informationLabel}>
+    <View style={styles.infoRow}>
+      <BodyText size={12} tone={colors.muted} style={styles.infoLabel}>
         {label}
       </BodyText>
 
@@ -42,7 +41,7 @@ function InformationRow({
         size={12}
         weight="semibold"
         tone={colors.text}
-        style={styles.informationValue}
+        style={styles.infoValue}
       >
         {value}
       </BodyText>
@@ -50,11 +49,9 @@ function InformationRow({
   );
 }
 
-// ==========================================
-// PRODUCTION DETAILS SCREEN
-// ==========================================
-
 export default function ProductionDetailsScreen() {
+  const { user } = useAuth();
+
   const { id } = useLocalSearchParams<{
     id: string;
   }>();
@@ -66,99 +63,79 @@ export default function ProductionDetailsScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const [recordedByName, setRecordedByName] = useState("");
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [actionError, setActionError] = useState("");
 
-  // ==========================================
-  // LOAD PRODUCTION RECORD FROM FIRESTORE
-  // ==========================================
+  const [recorderName, setRecorderName] = useState("");
 
+  // Real-time production record.
   useEffect(() => {
     if (!recordId) {
-      setError("Invalid production record.");
       setLoading(false);
+      setError("Invalid production record.");
       return;
     }
 
-    setLoading(true);
-    setError("");
-
-    const unsubscribe = subscribeToProductionRecord(
+    return subscribeToProductionRecord(
       recordId,
-
       (item) => {
         setRecord(item);
-        setError("");
         setLoading(false);
+        setError("");
       },
-
       (firebaseError) => {
-        console.error("Production details error:", firebaseError);
-
-        setError(
-          firebaseError.code === "permission-denied"
-            ? "You do not have permission to view this record."
-            : "Unable to load the production record.",
-        );
-
+        console.error(firebaseError);
         setRecord(null);
         setLoading(false);
+        setError("Unable to load production details.");
       },
     );
-
-    return () => unsubscribe();
   }, [recordId]);
 
-  // ==========================================
-  // LOAD PERSONNEL INFORMATION
-  // ==========================================
-
+  // Administrator permission.
   useEffect(() => {
-    // Always use a string for the Firebase UID.
-    // This prevents the TypeScript error.
-    const uid: string = record?.recordedBy ?? "";
-
-    setRecordedByName("");
-
-    if (!uid) {
+    if (!user) {
+      setIsAdmin(false);
       return;
     }
+
+    return subscribeToInventoryAdmin(user.uid, setIsAdmin);
+  }, [user?.uid]);
+
+  // Read the name of the person who recorded it.
+  useEffect(() => {
+    const uid: string = record?.recordedBy ?? "";
+
+    setRecorderName("");
+
+    if (!uid) return;
 
     let cancelled = false;
 
-    async function loadPersonnel() {
+    async function fetchRecorder() {
       try {
-        // Read the user profile from Firestore.
-        const userReference = doc(db, "users", uid);
+        const snapshot = await getDoc(doc(db, "users", uid));
 
-        const userSnapshot = await getDoc(userReference);
+        if (!cancelled && snapshot.exists()) {
+          const name = snapshot.data().displayName;
 
-        if (!cancelled && userSnapshot.exists()) {
-          const userData = userSnapshot.data();
-
-          const name = userData.displayName;
-
-          if (typeof name === "string" && name.trim().length > 0) {
-            setRecordedByName(name);
+          if (typeof name === "string" && name.trim()) {
+            setRecorderName(name);
           }
         }
-      } catch (firebaseError) {
-        console.warn("Unable to load personnel information:", firebaseError);
-
-        // If another user's profile is restricted,
-        // the application will display a fallback ID.
+      } catch {
+        // Staff may lack permission to view
+        // another user's profile.
       }
     }
 
-    void loadPersonnel();
+    void fetchRecorder();
 
     return () => {
       cancelled = true;
     };
   }, [record?.recordedBy]);
-
-  // ==========================================
-  // NAVIGATION
-  // ==========================================
 
   function goBack() {
     if (router.canGoBack()) {
@@ -168,17 +145,71 @@ export default function ProductionDetailsScreen() {
     }
   }
 
-  // ==========================================
-  // LOADING SCREEN
-  // ==========================================
+  // Confirm production and apply Stock-In.
+  async function receiveProduction() {
+    if (!record || saving || !isAdmin) return;
+
+    setSaving(true);
+    setActionError("");
+
+    try {
+      const result = await confirmProductionReceipt(record.id);
+
+      Alert.alert(
+        "Production received",
+        `Inventory updated successfully.\n\n` +
+          `New available stock: ` +
+          `${result.newQuantityKg.toFixed(3)} kg\n\n` +
+          "Stock-In history was created automatically.",
+      );
+    } catch (caught: unknown) {
+      console.error("Receipt error:", caught);
+
+      const message =
+        caught instanceof Error
+          ? caught.message
+          : "Unable to confirm production.";
+
+      setActionError(
+        message.toLowerCase().includes("permission")
+          ? "Permission denied. Check your administrator access and Firestore rules."
+          : message,
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function confirmReceipt() {
+    if (!record || saving || record.status !== "pending" || !isAdmin) {
+      return;
+    }
+
+    Alert.alert(
+      "Confirm production receipt",
+      `Batch: ${record.batchId}\n` +
+        `Product: ${record.product}\n` +
+        `Quantity: ${record.quantityProducedKg.toFixed(3)} kg\n\n` +
+        "This will increase Inventory and create a Stock-In transaction. Confirm that the finished goods are ready for storage.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Confirm receipt",
+          onPress: () => {
+            void receiveProduction();
+          },
+        },
+      ],
+    );
+  }
 
   if (loading) {
     return (
       <Page>
-        <View style={styles.stateContainer}>
+        <View style={styles.state}>
           <ActivityIndicator size="large" color={colors.primary} />
 
-          <BodyText size={13} tone={colors.muted} style={styles.stateText}>
+          <BodyText size={13} tone={colors.muted}>
             Loading production details...
           </BodyText>
         </View>
@@ -186,39 +217,16 @@ export default function ProductionDetailsScreen() {
     );
   }
 
-  // ==========================================
-  // ERROR OR MISSING RECORD
-  // ==========================================
-
-  if (error || !record) {
+  if (!record || error) {
     return (
       <Page>
-        <Pressable style={styles.backButton} onPress={goBack}>
-          <Ionicons name="arrow-back" size={21} color={colors.primary} />
-
-          <BodyText size={13} weight="semibold" tone={colors.primary}>
-            Production
-          </BodyText>
-        </Pressable>
-
-        <Surface style={styles.stateContainer}>
-          <Ionicons
-            name="document-text-outline"
-            size={37}
-            color={colors.secondary}
-          />
-
-          <BodyText
-            size={18}
-            weight="bold"
-            tone={colors.primary}
-            style={styles.stateText}
-          >
-            {error ? "Unable to load record" : "Record not found"}
+        <Surface style={styles.state}>
+          <BodyText size={17} weight="bold" tone={colors.primary}>
+            Production unavailable
           </BodyText>
 
-          <BodyText size={12} tone={colors.muted} style={styles.stateText}>
-            {error || "The requested production record does not exist."}
+          <BodyText size={12} tone={colors.muted}>
+            {error || "Record not found."}
           </BodyText>
         </Surface>
 
@@ -226,7 +234,7 @@ export default function ProductionDetailsScreen() {
           style={styles.primaryButton}
           onPress={() => router.replace("/(tabs)/production")}
         >
-          <BodyText size={14} weight="bold" tone={colors.surface}>
+          <BodyText size={13} weight="bold" tone={colors.surface}>
             Back to production
           </BodyText>
         </Pressable>
@@ -234,21 +242,20 @@ export default function ProductionDetailsScreen() {
     );
   }
 
-  // Show the personnel name, or a fallback user ID.
-  const personnel = recordedByName || `User ${record.recordedBy.slice(0, 8)}…`;
+  const pending = record.status === "pending";
+  const received = record.status === "received";
 
-  // ==========================================
-  // MAIN PRODUCTION DETAILS UI
-  // ==========================================
+  const statusLabel = pending
+    ? "Pending receipt"
+    : received
+      ? "Received"
+      : "Earlier record";
+
+  const recorder = recorderName || `User ${record.recordedBy.slice(0, 8)}…`;
 
   return (
     <Page>
-      {/* Back navigation */}
-      <Pressable
-        style={styles.backButton}
-        onPress={goBack}
-        accessibilityRole="button"
-      >
+      <Pressable style={styles.back} onPress={goBack}>
         <Ionicons name="arrow-back" size={21} color={colors.primary} />
 
         <BodyText size={13} weight="semibold" tone={colors.primary}>
@@ -256,7 +263,6 @@ export default function ProductionDetailsScreen() {
         </BodyText>
       </Pressable>
 
-      {/* Page heading */}
       <BodyText size={13} weight="semibold" tone={colors.secondary}>
         CocoonTrack
       </BodyText>
@@ -265,24 +271,23 @@ export default function ProductionDetailsScreen() {
         size={27}
         weight="bold"
         tone={colors.primary}
-        style={styles.pageTitle}
+        style={styles.title}
       >
         Production details
       </BodyText>
 
       <BodyText size={13} tone={colors.muted} style={styles.subtitle}>
-        View recorded production information.
+        View production and inventory receipt.
       </BodyText>
 
-      {/* Production summary card */}
       <View style={styles.hero}>
-        <View style={styles.heroHeader}>
+        <View style={styles.heroTop}>
           <View style={styles.heroIcon}>
             <Ionicons
               name={
                 record.product === "Cocoon" ? "leaf-outline" : "layers-outline"
               }
-              size={27}
+              size={26}
               color={colors.surface}
             />
           </View>
@@ -295,7 +300,7 @@ export default function ProductionDetailsScreen() {
           </View>
         </View>
 
-        <BodyText size={12} tone="#DCE9DC" style={styles.heroLabel}>
+        <BodyText size={12} tone="#DCE9DC" style={styles.heroCaption}>
           Production batch
         </BodyText>
 
@@ -303,7 +308,7 @@ export default function ProductionDetailsScreen() {
           size={25}
           weight="bold"
           tone={colors.surface}
-          style={styles.batchNumber}
+          style={styles.batchId}
         >
           {record.batchId}
         </BodyText>
@@ -315,7 +320,7 @@ export default function ProductionDetailsScreen() {
         </BodyText>
 
         <BodyText
-          size={31}
+          size={30}
           weight="bold"
           tone={colors.surface}
           style={styles.quantity}
@@ -328,7 +333,35 @@ export default function ProductionDetailsScreen() {
         </BodyText>
       </View>
 
-      {/* Record information */}
+      {/* Receipt status */}
+      <Surface style={styles.statusCard}>
+        <View style={styles.statusRow}>
+          <Ionicons
+            name={received ? "checkmark-circle-outline" : "time-outline"}
+            size={23}
+            color={colors.secondary}
+          />
+
+          <View style={styles.statusText}>
+            <BodyText size={14} weight="bold" tone={colors.primary}>
+              {statusLabel}
+            </BodyText>
+
+            <BodyText
+              size={12}
+              tone={colors.muted}
+              style={styles.statusDescription}
+            >
+              {pending
+                ? "Production recorded. Inventory has not yet been increased."
+                : received
+                  ? "Production has been received into inventory and Stock-In recorded."
+                  : "This record predates the receipt workflow and will not be automatically credited."}
+            </BodyText>
+          </View>
+        </View>
+      </Surface>
+
       <BodyText
         size={17}
         weight="bold"
@@ -338,58 +371,109 @@ export default function ProductionDetailsScreen() {
         Record information
       </BodyText>
 
-      <BodyText size={12} tone={colors.muted} style={styles.sectionCaption}>
-        Information about this production activity
-      </BodyText>
+      <Surface style={styles.details}>
+        <InfoRow label="Batch ID" value={record.batchId} />
 
-      <Surface style={styles.detailsCard}>
-        <InformationRow label="Production record ID" value={record.id} />
+        <InfoRow label="Product" value={record.product} />
 
-        <InformationRow label="Batch ID" value={record.batchId} />
+        <InfoRow label="Production date" value={record.productionDate} />
 
-        <InformationRow label="Product" value={record.product} />
-
-        <InformationRow label="Production date" value={record.productionDate} />
-
-        <InformationRow
-          label="Quantity produced"
+        <InfoRow
+          label="Quantity"
           value={`${record.quantityProducedKg.toFixed(3)} kg`}
         />
 
-        <InformationRow label="Recorded by" value={personnel} />
+        <InfoRow
+          label="Batch type"
+          value={
+            record.batchMode === "new"
+              ? "New batch"
+              : record.batchMode === "existing"
+                ? "Existing batch"
+                : "Earlier record"
+          }
+        />
 
-        <InformationRow label="Date recorded" value={record.createdAt} last />
+        <InfoRow label="Recorded by" value={recorder} />
+
+        <InfoRow label="Date recorded" value={record.createdAt} />
+
+        {received && (
+          <>
+            <InfoRow label="Date received" value={record.receivedAt} />
+
+            <InfoRow label="Stock movement ID" value={record.movementId} />
+          </>
+        )}
       </Surface>
 
-      {/* Production notes */}
       <BodyText
         size={17}
         weight="bold"
         tone={colors.primary}
-        style={styles.notesTitle}
+        style={styles.sectionTitle}
       >
         Production notes
       </BodyText>
 
-      <Surface style={styles.notesCard}>
-        <BodyText
-          size={13}
-          tone={record.notes.trim() ? colors.text : colors.muted}
-          style={styles.notesText}
-        >
+      <Surface style={styles.notes}>
+        <BodyText size={13} tone={colors.text}>
           {record.notes.trim() || "No additional notes recorded."}
         </BodyText>
       </Surface>
 
-      {/* Back button */}
-      <Pressable
-        style={styles.outlineButton}
-        onPress={goBack}
-        accessibilityRole="button"
-      >
-        <Ionicons name="arrow-back-outline" size={19} color={colors.primary} />
+      {/* Administrator confirmation */}
+      {pending && isAdmin && (
+        <Pressable
+          onPress={confirmReceipt}
+          disabled={saving}
+          style={[styles.primaryButton, saving && styles.disabled]}
+        >
+          {saving ? (
+            <ActivityIndicator color={colors.surface} />
+          ) : (
+            <>
+              <Ionicons
+                name="checkmark-circle-outline"
+                size={20}
+                color={colors.surface}
+              />
 
-        <BodyText size={13} weight="semibold" tone={colors.primary}>
+              <BodyText size={14} weight="bold" tone={colors.surface}>
+                Confirm receipt
+              </BodyText>
+            </>
+          )}
+        </Pressable>
+      )}
+
+      {actionError !== "" && (
+        <BodyText size={12} tone={colors.danger} style={styles.error}>
+          {actionError}
+        </BodyText>
+      )}
+
+      {/* Linked inventory */}
+      {received && record.inventoryId !== "" && (
+        <Pressable
+          style={styles.outlineButton}
+          onPress={() =>
+            router.push({
+              pathname: "/inventory/[id]",
+              params: { id: record.inventoryId },
+            })
+          }
+        >
+          <Ionicons name="cube-outline" size={18} color={colors.primary} />
+
+          <BodyText size={13} weight="semibold" tone={colors.primary}>
+            View updated inventory
+          </BodyText>
+        </Pressable>
+      )}
+
+      <Pressable style={styles.backBottom} onPress={goBack}>
+        <BodyText size={13} weight="semibold" tone={colors.secondary}>
           Back to production
         </BodyText>
       </Pressable>
@@ -397,158 +481,138 @@ export default function ProductionDetailsScreen() {
   );
 }
 
-// ==========================================
-// STYLES
-// ==========================================
-
 const styles = StyleSheet.create({
-  backButton: {
+  back: {
     flexDirection: "row",
     alignItems: "center",
-    alignSelf: "flex-start",
     gap: 9,
     marginBottom: 27,
   },
-
-  pageTitle: {
+  title: {
     marginTop: 5,
-    letterSpacing: -0.6,
   },
-
   subtitle: {
     marginTop: 7,
     marginBottom: 23,
   },
-
   hero: {
     padding: 21,
     backgroundColor: colors.primary,
     borderRadius: radius.large,
-    marginBottom: 29,
+    marginBottom: 17,
   },
-
-  heroHeader: {
+  heroTop: {
     flexDirection: "row",
-    alignItems: "center",
     justifyContent: "space-between",
+    alignItems: "center",
   },
-
   heroIcon: {
     width: 46,
     height: 46,
     backgroundColor: "#405B46",
     borderRadius: 14,
-    alignItems: "center",
     justifyContent: "center",
+    alignItems: "center",
   },
-
   heroBadge: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
     borderWidth: 1,
     borderColor: "#729078",
     borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
   },
-
-  heroLabel: {
+  heroCaption: {
     marginTop: 17,
   },
-
-  batchNumber: {
+  batchId: {
     marginTop: 5,
   },
-
   heroDivider: {
     height: 1,
     backgroundColor: "#607C67",
     marginVertical: 20,
   },
-
   quantity: {
-    marginTop: 6,
+    marginTop: 7,
   },
-
-  sectionTitle: {
-    marginBottom: 6,
+  statusCard: {
+    padding: 16,
   },
-
-  sectionCaption: {
-    marginBottom: 14,
-  },
-
-  detailsCard: {
-    paddingHorizontal: 17,
-    paddingVertical: 3,
-  },
-
-  informationRow: {
+  statusRow: {
     flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.faint,
+    alignItems: "flex-start",
+    gap: 11,
   },
-
-  lastRow: {
-    borderBottomWidth: 0,
-  },
-
-  informationLabel: {
+  statusText: {
     flex: 1,
-    paddingRight: 12,
   },
-
-  informationValue: {
-    flex: 1.25,
+  statusDescription: {
+    marginTop: 6,
+    lineHeight: 19,
+  },
+  sectionTitle: {
+    marginTop: 27,
+    marginBottom: 13,
+  },
+  details: {
+    paddingHorizontal: 16,
+  },
+  infoRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: 15,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  infoLabel: {
+    flex: 1,
+  },
+  infoValue: {
+    flex: 1.15,
     textAlign: "right",
   },
-
-  notesTitle: {
-    marginTop: 26,
-    marginBottom: 13,
+  notes: {
+    padding: 17,
   },
-
-  notesCard: {
-    padding: 18,
-  },
-
-  notesText: {
-    lineHeight: 21,
-  },
-
-  outlineButton: {
-    minHeight: 51,
+  primaryButton: {
+    minHeight: 53,
     marginTop: 23,
-    marginBottom: 13,
+    paddingHorizontal: 15,
+    borderRadius: radius.small,
+    backgroundColor: colors.primary,
+    flexDirection: "row",
+    gap: 9,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  outlineButton: {
+    minHeight: 53,
+    marginTop: 22,
+    borderRadius: radius.small,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
-    borderRadius: radius.small,
     flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
     gap: 9,
-  },
-
-  primaryButton: {
-    minHeight: 51,
-    borderRadius: radius.small,
-    backgroundColor: colors.primary,
-    justifyContent: "center",
-    alignItems: "center",
-    marginTop: 16,
-  },
-
-  stateContainer: {
     alignItems: "center",
     justifyContent: "center",
+  },
+  disabled: {
+    opacity: 0.6,
+  },
+  error: {
+    marginTop: 13,
+  },
+  backBottom: {
+    paddingVertical: 20,
+    alignItems: "center",
+    marginBottom: 12,
+  },
+  state: {
     padding: 28,
-    marginBottom: 18,
-  },
-
-  stateText: {
-    marginTop: 12,
-    textAlign: "center",
+    marginTop: 25,
+    alignItems: "center",
+    gap: 13,
   },
 });
