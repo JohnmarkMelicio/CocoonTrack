@@ -354,6 +354,14 @@ export default function MoreScreen() {
           onPress={() => router.push("/(tabs)/movements")}
         />
 
+        {/* FARMER MANAGEMENT - NEW */}
+        <MenuItem
+          title="Farmer management"
+          subtitle="View registered farmers and supplier details"
+          icon="people-circle-outline"
+          onPress={() => router.push("/farmers")}
+        />
+
         <MenuItem
           title="Reports & Analytics"
           subtitle="Explore production and stock reports"
@@ -379,9 +387,9 @@ export default function MoreScreen() {
 
           <Surface style={styles.menuCard}>
             <MenuItem
-              title="Staff management"
-              subtitle="Manage PTRI personnel and account access"
-              icon="people-outline"
+              title="Admin Management"
+              subtitle="Manage PTRI administrator accounts"
+              icon="shield-checkmark-outline"
               onPress={() => router.push("/staff")}
             />
           </Surface>
@@ -456,8 +464,8 @@ const styles = StyleSheet.create({
     height: 46,
     backgroundColor: colors.primarySoft,
     borderRadius: 15,
-    alignItems: "center",
     justifyContent: "center",
+    alignItems: "center",
     marginLeft: 10,
   },
 

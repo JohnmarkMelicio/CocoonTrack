@@ -179,7 +179,7 @@ export default function InventoryScreen() {
               tone={colors.primary}
               style={styles.statValue}
             >
-              {totals.cocoon.toFixed(1)}
+              {totals.cocoon.toFixed(3)}
             </BodyText>
 
             <BodyText size={11} tone={colors.secondary}>
@@ -206,7 +206,7 @@ export default function InventoryScreen() {
               tone={colors.primary}
               style={styles.statValue}
             >
-              {totals.silk.toFixed(1)}
+              {totals.silk.toFixed(3)}
             </BodyText>
 
             <BodyText size={11} tone={colors.secondary}>
@@ -388,7 +388,7 @@ export default function InventoryScreen() {
                     tone={colors.primary}
                     style={styles.quantity}
                   >
-                    {item.quantityKg.toFixed(1)}
+                    {item.quantityKg.toFixed(3)}
                     <BodyText size={12} tone={colors.muted}>
                       {" "}
                       kg

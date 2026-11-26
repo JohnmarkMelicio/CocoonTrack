@@ -1,0 +1,1255 @@
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+
+  function productionReceiptAttributesMatch(d, productionId) {
+    let p = get(productionPath(productionId)).data;
+
+    return (
+      d.product == "Raw Silk"
+      && !d.keys().hasAny(["classification", "silkwormCode"])
+    ) || (
+      d.product == "Cocoon"
+      && (
+        (
+          p.keys().hasAll(["classification", "silkwormCode"])
+          && d.keys().hasAll(["classification", "silkwormCode"])
+          && validCocoonClass(d.classification)
+          && validSilkwormCode(d.silkwormCode)
+          && d.classification == p.classification
+          && d.silkwormCode == p.silkwormCode
+        ) || (
+          // Already-pending records created before this upgrade.
+          !p.keys().hasAny(["classification", "silkwormCode"])
+          && !d.keys().hasAny(["classification", "silkwormCode"])
+        )
+      )
+    );
+  }
+
+
+    // =====================================
+    // AUTHENTICATION
+    // =====================================
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function activeUser() {
+      return signedIn()
+        && exists(userPath())
+        && get(userPath()).data.active == true;
+    }
+
+    function admin() {
+      return activeUser()
+        && get(userPath()).data.role == "admin";
+    }
+
+    function canRead() {
+      return activeUser()
+        && get(userPath()).data.role in ["admin", "staff"];
+    }
+
+    // =====================================
+    // DOCUMENT PATHS
+    // =====================================
+
+    function inventoryPath(id) {
+      return /databases/$(database)/documents/inventory/$(id);
+    }
+
+    function movementPath(id) {
+      return /databases/$(database)/documents/stockMovements/$(id);
+    }
+
+    function productionPath(id) {
+      return /databases/$(database)/documents/productionRecords/$(id);
+    }
+
+    function batchKeyPath(id) {
+      return /databases/$(database)/documents/inventoryBatchKeys/$(id);
+    }
+
+    function farmerPath(id) {
+      return /databases/$(database)/documents/farmers/$(id);
+    }
+
+    function purchasePath(id) {
+      return /databases/$(database)/documents/cocoonPurchases/$(id);
+    }
+
+    // =====================================
+    // SHARED VALIDATION
+    // =====================================
+
+    function validName(value) {
+      return value is string
+        && value.size() >= 2
+        && value.size() <= 80;
+    }
+
+    function validBatchId(value) {
+      return value is string
+        && value.matches('^[A-Z0-9-]{3,40}$');
+    }
+
+    function validProduct(value) {
+      return value in ["Cocoon", "Raw Silk"];
+    }
+
+    function validLocation(value) {
+      return value is string
+        && value.size() > 0
+        && value.size() <= 100;
+    }
+
+    function validQuantity(value) {
+      return value is number
+        && value > 0
+        && value <= 100000000;
+    }
+
+    function validBalance(value) {
+      return value is number
+        && value >= 0
+        && value <= 100000000;
+    }
+
+    function batchKeyMatches(inventoryId, batchId) {
+      return existsAfter(batchKeyPath(batchId))
+        && getAfter(batchKeyPath(batchId))
+          .data.inventoryId == inventoryId;
+    }
+
+    // =====================================
+    // USER PROFILES
+    // =====================================
+
+    function validStaffProfile(d) {
+      return d.keys().hasAll([
+          "displayName",
+          "email",
+          "role",
+          "active",
+          "createdAt",
+          "createdBy",
+          "updatedAt",
+          "updatedBy"
+        ])
+        && d.keys().hasOnly([
+          "displayName",
+          "email",
+          "role",
+          "active",
+          "createdAt",
+          "createdBy",
+          "updatedAt",
+          "updatedBy"
+        ])
+        && validName(d.displayName)
+        && d.email is string
+        && d.email.size() >= 5
+        && d.email.size() <= 254
+        && d.role == "staff"
+        && d.active is bool
+        && d.createdAt is timestamp
+        && d.createdBy is string
+        && d.updatedAt is timestamp
+        && d.updatedBy is string;
+    }
+
+
+function validNewAdminProfile(d) {
+  return d.keys().hasAll([
+      "displayName",
+      "email",
+      "role",
+      "active",
+      "createdAt",
+      "createdBy",
+      "updatedAt",
+      "updatedBy"
+    ])
+    && d.keys().hasOnly([
+      "displayName",
+      "email",
+      "role",
+      "active",
+      "createdAt",
+      "createdBy",
+      "updatedAt",
+      "updatedBy"
+    ])
+    && validName(d.displayName)
+    && d.email is string
+    && d.email.size() >= 5
+    && d.email.size() <= 254
+    && d.role == "admin"
+    && d.active == true
+    && d.createdAt is timestamp
+    && d.createdBy is string
+    && d.updatedAt is timestamp
+    && d.updatedBy is string;
+}
+
+
+    match /users/{userId} {
+      allow get: if signedIn()
+        && (
+          request.auth.uid == userId
+          || admin()
+        );
+
+      allow list: if admin();
+
+      
+      allow create: if admin()
+        && userId != request.auth.uid
+        && validNewAdminProfile(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.updatedBy == request.auth.uid;
+
+
+      allow update: if admin()
+        && userId != request.auth.uid
+        && resource.data.role == "staff"
+        && request.resource.data.role == "staff"
+        && validStaffProfile(request.resource.data)
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            "displayName",
+            "active",
+            "updatedAt",
+            "updatedBy"
+          ])
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedBy == request.auth.uid;
+
+      allow delete: if false;
+    }
+
+    // =====================================
+    // FARMER MANAGEMENT
+    // =====================================
+
+    function validFarmerFields(farmerId, d) {
+      return d.keys().hasAll([
+          "farmerId", "farmerName", "contactNumber",
+          "location", "status", "createdAt",
+          "createdBy", "updatedAt", "updatedBy"
+        ])
+        && d.keys().hasOnly([
+          "farmerId", "farmerName", "contactNumber",
+          "location", "status", "createdAt",
+          "createdBy", "updatedAt", "updatedBy"
+        ])
+        && d.farmerId == farmerId
+        && farmerId is string
+        && farmerId.size() >= 1
+        && validName(d.farmerName)
+        && d.contactNumber is string
+        && d.contactNumber.size() <= 30
+        && d.location is string
+        && d.location.size() <= 160
+        && d.status in ["active", "inactive"]
+        && d.createdAt is timestamp
+        && d.createdBy is string
+        && d.updatedAt is timestamp
+        && d.updatedBy is string;
+    }
+
+    match /farmers/{farmerId} {
+      allow get, list: if canRead();
+
+      allow create: if admin()
+        && validFarmerFields(farmerId, request.resource.data)
+        && request.resource.data.status == "active"
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if admin()
+        && validFarmerFields(farmerId, request.resource.data)
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            "farmerName", "contactNumber", "location",
+            "status", "updatedAt", "updatedBy"
+          ])
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedBy == request.auth.uid;
+
+      allow delete: if false;
+    }
+
+    // =====================================
+    // STRUCTURED FARMER COCOON PURCHASES
+    // =====================================
+
+    function validPurchaseId(id) {
+      return id is string && id.matches('^[A-Za-z0-9]{20}$');
+    }
+
+    function validCocoonClass(value) {
+      return value in ["AA", "A", "B", "C"];
+    }
+
+    function validSilkwormCode(value) {
+      return value is string
+        && value.matches('^SW(10[1-9]|11[0-6])$');
+    }
+
+    function validPurchaseLine(line, index, purchaseId) {
+      return line is map
+        && line.keys().hasAll([
+          "lineIndex", "batchId", "storageLocation",
+          "inventoryId", "movementId", "classification",
+          "silkwormCode", "quantityKg"
+        ])
+        && line.keys().hasOnly([
+          "lineIndex", "batchId", "storageLocation",
+          "inventoryId", "movementId", "classification",
+          "silkwormCode", "quantityKg"
+        ])
+        && line.lineIndex == index
+        && validBatchId(line.batchId)
+        && validLocation(line.storageLocation)
+        && validCocoonClass(line.classification)
+        && validSilkwormCode(line.silkwormCode)
+        && validQuantity(line.quantityKg)
+        && line.inventoryId ==
+          "farmp_" + purchaseId + "_" + string(index)
+        && line.movementId == line.inventoryId;
+    }
+
+    function purchaseLineMovementMatches(line, index, purchaseId) {
+      let m = getAfter(movementPath(line.movementId)).data;
+
+      return m.source == "farmer_purchase"
+        && m.purchaseId == purchaseId
+        && m.lineIndex == index
+        && m.inventoryId == line.inventoryId
+        && m.batchId == line.batchId
+        && m.quantityKg == line.quantityKg
+        && m.classification == line.classification
+        && m.silkwormCode == line.silkwormCode;
+    }
+
+    function linkedPurchaseLineExists(line, index, purchaseId) {
+      return validPurchaseLine(line, index, purchaseId)
+        && !exists(movementPath(line.movementId))
+        && existsAfter(movementPath(line.movementId))
+        && purchaseLineMovementMatches(line, index, purchaseId);
+    }
+
+    function farmerMatchesPurchase(d) {
+      let farmer = get(farmerPath(d.farmerId)).data;
+
+      return farmer.status == "active"
+        && d.farmerNameSnapshot == farmer.farmerName;
+    }
+
+    function farmerPurchaseCreate(purchaseId, d) {
+      return validPurchaseId(purchaseId)
+        && d.keys().hasAll([
+          "purchaseId", "source", "farmerId",
+          "farmerNameSnapshot", "purchaseDate",
+          "lines", "recordedBy", "createdAt"
+        ])
+        && d.keys().hasOnly([
+          "purchaseId", "source", "farmerId",
+          "farmerNameSnapshot", "purchaseDate",
+          "lines", "recordedBy", "createdAt"
+        ])
+        && d.purchaseId == purchaseId
+        && d.source == "farmer_purchase"
+        && d.farmerId is string
+        && d.purchaseDate is string
+        && d.purchaseDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.recordedBy == request.auth.uid
+        && d.createdAt == request.time
+        && exists(farmerPath(d.farmerId))
+        && farmerMatchesPurchase(d)
+        && d.lines is list
+        && d.lines.size() >= 1
+        && d.lines.size() <= 3
+        && linkedPurchaseLineExists(d.lines[0], 0, purchaseId)
+        && (
+          d.lines.size() < 2
+          || linkedPurchaseLineExists(d.lines[1], 1, purchaseId)
+        )
+        && (
+          d.lines.size() < 3
+          || linkedPurchaseLineExists(d.lines[2], 2, purchaseId)
+        );
+    }
+
+    match /cocoonPurchases/{purchaseId} {
+      allow get, list: if canRead();
+
+      allow create: if admin()
+        && farmerPurchaseCreate(purchaseId, request.resource.data);
+
+      allow update, delete: if false;
+    }
+
+    // =====================================
+    // INVENTORY VALIDATION
+    // =====================================
+
+    function validInventoryFields(d) {
+      return validBatchId(d.batchId)
+        && validProduct(d.product)
+        && validLocation(d.storageLocation)
+        && validQuantity(d.quantityKg)
+        && d.isDemo == false
+        && d.createdBy == request.auth.uid
+        && d.updatedBy == request.auth.uid
+        && d.createdAt == request.time
+        && d.lastUpdated == request.time;
+    }
+
+    
+function normalInventoryCreate(inventoryId, d) {
+  return d.keys().hasAll([
+      "batchId", "product", "quantityKg",
+      "storageLocation", "isDemo",
+      "createdAt", "createdBy",
+      "lastUpdated", "updatedBy"
+    ])
+    && d.keys().hasOnly([
+      "batchId", "product", "quantityKg",
+      "storageLocation", "isDemo",
+      "createdAt", "createdBy",
+      "lastUpdated", "updatedBy",
+      "classification", "silkwormCode"
+    ])
+    && (
+      (
+        d.product == "Cocoon"
+        && d.keys().hasAll([
+          "classification", "silkwormCode"
+        ])
+        && validCocoonClass(d.classification)
+        && validSilkwormCode(d.silkwormCode)
+      )
+      ||
+      (
+        d.product == "Raw Silk"
+        && !d.keys().hasAny([
+          "classification", "silkwormCode"
+        ])
+      )
+    )
+    && validInventoryFields(d)
+    && batchKeyMatches(inventoryId, d.batchId);
+}
+
+
+    
+function receivedInventoryCreate(inventoryId, d) {
+  let movementId = d.lastMovementId;
+
+  return d.keys().hasAll([
+      "batchId", "product", "quantityKg",
+      "storageLocation", "isDemo",
+      "createdAt", "createdBy",
+      "lastUpdated", "updatedBy", "lastMovementId"
+    ])
+    && d.keys().hasOnly([
+      "batchId", "product", "quantityKg",
+      "storageLocation", "isDemo",
+      "createdAt", "createdBy",
+      "lastUpdated", "updatedBy", "lastMovementId",
+      "classification", "silkwormCode"
+    ])
+    && validInventoryFields(d)
+    && movementId is string
+    && !exists(movementPath(movementId))
+    && existsAfter(movementPath(movementId))
+    && getAfter(movementPath(movementId)).data.source == "production"
+    && getAfter(movementPath(movementId)).data.inventoryId == inventoryId
+    && getAfter(movementPath(movementId)).data.previousQuantityKg == 0
+    && getAfter(movementPath(movementId)).data.newQuantityKg == d.quantityKg
+    && getAfter(movementPath(movementId)).data.performedBy == request.auth.uid
+    && getAfter(movementPath(movementId)).data.createdAt == request.time
+    && inventoryId == "prod_"
+      + getAfter(movementPath(movementId)).data.productionId
+    && exists(
+      productionPath(
+        getAfter(movementPath(movementId)).data.productionId
+      )
+    )
+    && get(
+      productionPath(
+        getAfter(movementPath(movementId)).data.productionId
+      )
+    ).data.status == "pending"
+    && getAfter(
+      productionPath(
+        getAfter(movementPath(movementId)).data.productionId
+      )
+    ).data.status == "received"
+    && getAfter(
+      productionPath(
+        getAfter(movementPath(movementId)).data.productionId
+      )
+    ).data.batchMode == "new"
+    && getAfter(
+      productionPath(
+        getAfter(movementPath(movementId)).data.productionId
+      )
+    ).data.inventoryId == inventoryId
+    && getAfter(
+      productionPath(
+        getAfter(movementPath(movementId)).data.productionId
+      )
+    ).data.batchId == d.batchId
+    && getAfter(
+      productionPath(
+        getAfter(movementPath(movementId)).data.productionId
+      )
+    ).data.product == d.product
+    && getAfter(
+      productionPath(
+        getAfter(movementPath(movementId)).data.productionId
+      )
+    ).data.storageLocation == d.storageLocation
+    && productionReceiptAttributesMatch(
+      d,
+      getAfter(movementPath(movementId)).data.productionId
+    )
+    && batchKeyMatches(inventoryId, d.batchId);
+}
+
+
+    function normalInventoryEdit(inventoryId) {
+      return request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            "batchId", "storageLocation",
+            "lastUpdated", "updatedBy"
+          ])
+        && validBatchId(request.resource.data.batchId)
+        && validLocation(
+          request.resource.data.storageLocation
+        )
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.lastUpdated == request.time
+        && (
+          request.resource.data.batchId == resource.data.batchId
+          || batchKeyMatches(
+            inventoryId,
+            request.resource.data.batchId
+          )
+        );
+    }
+
+    
+function purchasedInventoryCreate(inventoryId, d) {
+  let movementId = d.lastMovementId;
+
+  return d.keys().hasAll([
+      "batchId", "product", "quantityKg",
+      "storageLocation", "isDemo",
+      "createdAt", "createdBy",
+      "lastUpdated", "updatedBy", "lastMovementId"
+    ])
+    && d.keys().hasOnly([
+      "batchId", "product", "quantityKg",
+      "storageLocation", "isDemo",
+      "createdAt", "createdBy",
+      "lastUpdated", "updatedBy", "lastMovementId",
+      "classification", "silkwormCode"
+    ])
+    && validInventoryFields(d)
+    && movementId is string
+    && !exists(movementPath(movementId))
+    && existsAfter(movementPath(movementId))
+    && getAfter(movementPath(movementId)).data.keys().hasOnly([
+      "inventoryId", "batchId", "product",
+      "direction", "quantityKg",
+      "previousQuantityKg", "newQuantityKg",
+      "reason", "performedBy", "createdAt",
+      "classification", "silkwormCode"
+    ])
+    && (
+      (
+        d.product == "Cocoon"
+        && d.keys().hasAll(["classification", "silkwormCode"])
+        && validCocoonClass(d.classification)
+        && validSilkwormCode(d.silkwormCode)
+        && getAfter(movementPath(movementId)).data.classification
+          == d.classification
+        && getAfter(movementPath(movementId)).data.silkwormCode
+          == d.silkwormCode
+      ) || (
+        d.product == "Raw Silk"
+        && !d.keys().hasAny(["classification", "silkwormCode"])
+        && !getAfter(movementPath(movementId)).data.keys().hasAny([
+          "classification", "silkwormCode"
+        ])
+      )
+    )
+    && getAfter(movementPath(movementId)).data.inventoryId == inventoryId
+    && getAfter(movementPath(movementId)).data.batchId == d.batchId
+    && getAfter(movementPath(movementId)).data.product == d.product
+    && getAfter(movementPath(movementId)).data.direction == "IN"
+    && getAfter(movementPath(movementId)).data.previousQuantityKg == 0
+    && getAfter(movementPath(movementId)).data.quantityKg == d.quantityKg
+    && getAfter(movementPath(movementId)).data.newQuantityKg == d.quantityKg
+    && getAfter(movementPath(movementId)).data.performedBy == request.auth.uid
+    && getAfter(movementPath(movementId)).data.createdAt == request.time
+    && batchKeyMatches(inventoryId, d.batchId);
+}
+
+
+    
+function farmerInventoryMovementMatches(inventoryId, d) {
+  let m = getAfter(movementPath(d.lastMovementId)).data;
+
+  return m.source == "farmer_purchase"
+    && m.inventoryId == inventoryId
+    && m.batchId == d.batchId
+    && m.product == "Cocoon"
+    && m.direction == "IN"
+    && m.previousQuantityKg == 0
+    && m.newQuantityKg == d.quantityKg
+    && m.quantityKg == d.quantityKg
+    && m.classification == d.classification
+    && m.silkwormCode == d.silkwormCode;
+}
+
+
+    
+function farmerPurchaseInventoryCreate(inventoryId, d) {
+  return d.keys().hasAll([
+      "batchId", "product", "quantityKg",
+      "storageLocation", "isDemo",
+      "createdAt", "createdBy",
+      "lastUpdated", "updatedBy", "lastMovementId",
+      "classification", "silkwormCode"
+    ])
+    && d.keys().hasOnly([
+      "batchId", "product", "quantityKg",
+      "storageLocation", "isDemo",
+      "createdAt", "createdBy",
+      "lastUpdated", "updatedBy", "lastMovementId",
+      "classification", "silkwormCode"
+    ])
+    && validBatchId(d.batchId)
+    && d.product == "Cocoon"
+    && validLocation(d.storageLocation)
+    && validQuantity(d.quantityKg)
+    && validCocoonClass(d.classification)
+    && validSilkwormCode(d.silkwormCode)
+    && d.isDemo == false
+    && d.createdAt == request.time
+    && d.lastUpdated == request.time
+    && d.createdBy == request.auth.uid
+    && d.updatedBy == request.auth.uid
+    && d.lastMovementId == inventoryId
+    && !exists(movementPath(d.lastMovementId))
+    && existsAfter(movementPath(d.lastMovementId))
+    && farmerInventoryMovementMatches(inventoryId, d)
+    && batchKeyMatches(inventoryId, d.batchId);
+}
+
+
+    // Every stock balance change must reference a
+    // newly created movement in the same transaction.
+    function stockBalanceUpdate(inventoryId) {
+      let movementId = request.resource.data.lastMovementId;
+
+      return request.resource.data.diff(resource.data)
+          .affectedKeys().hasOnly([
+            "quantityKg", "lastMovementId",
+            "lastUpdated", "updatedBy"
+          ])
+        && request.resource.data.diff(resource.data)
+          .affectedKeys().hasAll([
+            "quantityKg", "lastMovementId"
+          ])
+        && validBalance(request.resource.data.quantityKg)
+        && movementId is string
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.lastUpdated == request.time
+        && !exists(movementPath(movementId))
+        && existsAfter(movementPath(movementId))
+        && getAfter(movementPath(movementId))
+          .data.inventoryId == inventoryId
+        && getAfter(movementPath(movementId))
+          .data.previousQuantityKg == resource.data.quantityKg
+        && getAfter(movementPath(movementId))
+          .data.newQuantityKg == request.resource.data.quantityKg
+        && getAfter(movementPath(movementId))
+          .data.performedBy == request.auth.uid
+        && getAfter(movementPath(movementId))
+          .data.createdAt == request.time;
+    }
+
+    match /inventory/{inventoryId} {
+      allow get, list: if canRead();
+
+      allow create: if admin()
+        && (
+          normalInventoryCreate(
+            inventoryId,
+            request.resource.data
+          )
+          || purchasedInventoryCreate(
+            inventoryId,
+            request.resource.data
+          )
+          || farmerPurchaseInventoryCreate(
+            inventoryId,
+            request.resource.data
+          )
+          || receivedInventoryCreate(
+            inventoryId,
+            request.resource.data
+          )
+        );
+
+      allow update: if admin()
+        && (
+          normalInventoryEdit(inventoryId)
+          || stockBalanceUpdate(inventoryId)
+        );
+
+      allow delete: if false;
+    }
+
+    // =====================================
+    // UNIQUE BATCH IDENTIFIERS
+    // =====================================
+
+    match /inventoryBatchKeys/{batchKey} {
+      allow get: if admin();
+      allow list: if false;
+
+      allow create: if admin()
+        && request.resource.data.keys().hasAll([
+          "inventoryId", "batchId"
+        ])
+        && request.resource.data.keys().hasOnly([
+          "inventoryId", "batchId"
+        ])
+        && request.resource.data.inventoryId is string
+        && request.resource.data.batchId == batchKey
+        && validBatchId(batchKey)
+        && existsAfter(
+          inventoryPath(
+            request.resource.data.inventoryId
+          )
+        )
+        && getAfter(
+          inventoryPath(
+            request.resource.data.inventoryId
+          )
+        ).data.batchId == batchKey;
+
+      allow update: if false;
+
+      allow delete: if admin()
+        && resource.data.inventoryId is string
+        && existsAfter(
+          inventoryPath(resource.data.inventoryId)
+        )
+        && getAfter(
+          inventoryPath(resource.data.inventoryId)
+        ).data.batchId != batchKey;
+    }
+
+    // =====================================
+    // MOVEMENT VALIDATION
+    // =====================================
+
+    function validMovementMath(d) {
+      return (
+        d.direction == "IN"
+        && d.newQuantityKg >=
+          d.previousQuantityKg + d.quantityKg - 0.000001
+        && d.newQuantityKg <=
+          d.previousQuantityKg + d.quantityKg + 0.000001
+      ) || (
+        d.direction == "OUT"
+        && d.previousQuantityKg >= d.quantityKg
+        && d.newQuantityKg >=
+          d.previousQuantityKg - d.quantityKg - 0.000001
+        && d.newQuantityKg <=
+          d.previousQuantityKg - d.quantityKg + 0.000001
+      );
+    }
+
+    function validMovementFields(d) {
+      return d.inventoryId is string
+        && validBatchId(d.batchId)
+        && validProduct(d.product)
+        && d.direction in ["IN", "OUT"]
+        && validQuantity(d.quantityKg)
+        && validBalance(d.previousQuantityKg)
+        && validBalance(d.newQuantityKg)
+        && d.reason is string
+        && d.reason.size() >= 3
+        && d.reason.size() <= 160
+        && d.performedBy == request.auth.uid
+        && d.createdAt == request.time
+        && validMovementMath(d);
+    }
+
+    function movementUpdatesInventory(movementId, d) {
+      return existsAfter(inventoryPath(d.inventoryId))
+        && getAfter(inventoryPath(d.inventoryId))
+          .data.lastMovementId == movementId
+        && getAfter(inventoryPath(d.inventoryId))
+          .data.quantityKg == d.newQuantityKg
+        && getAfter(inventoryPath(d.inventoryId))
+          .data.updatedBy == request.auth.uid;
+    }
+
+    
+function manualMovementCreate(movementId, d) {
+  return d.keys().hasAll([
+      "inventoryId", "batchId", "product",
+      "direction", "quantityKg",
+      "previousQuantityKg", "newQuantityKg",
+      "reason", "performedBy", "createdAt"
+    ])
+    && d.keys().hasOnly([
+      "inventoryId", "batchId", "product",
+      "direction", "quantityKg",
+      "previousQuantityKg", "newQuantityKg",
+      "reason", "performedBy", "createdAt",
+      "classification", "silkwormCode"
+    ])
+    && validMovementFields(d)
+    && exists(inventoryPath(d.inventoryId))
+    && get(inventoryPath(d.inventoryId)).data.batchId == d.batchId
+    && get(inventoryPath(d.inventoryId)).data.product == d.product
+    && get(inventoryPath(d.inventoryId)).data.quantityKg
+      == d.previousQuantityKg
+    && (
+      (
+        d.direction == "IN"
+        && d.product == "Cocoon"
+        && d.keys().hasAll(["classification", "silkwormCode"])
+        && validCocoonClass(d.classification)
+        && validSilkwormCode(d.silkwormCode)
+        && get(inventoryPath(d.inventoryId)).data.classification
+          == d.classification
+        && get(inventoryPath(d.inventoryId)).data.silkwormCode
+          == d.silkwormCode
+      ) || (
+        (d.direction == "OUT" || d.product == "Raw Silk")
+        && !d.keys().hasAny(["classification", "silkwormCode"])
+      )
+    )
+    && movementUpdatesInventory(movementId, d);
+}
+
+
+    
+function purchasedMovementCreate(movementId, d) {
+  return d.keys().hasAll([
+      "inventoryId", "batchId", "product",
+      "direction", "quantityKg",
+      "previousQuantityKg", "newQuantityKg",
+      "reason", "performedBy", "createdAt"
+    ])
+    && d.keys().hasOnly([
+      "inventoryId", "batchId", "product",
+      "direction", "quantityKg",
+      "previousQuantityKg", "newQuantityKg",
+      "reason", "performedBy", "createdAt",
+      "classification", "silkwormCode"
+    ])
+    && validMovementFields(d)
+    && d.direction == "IN"
+    && d.previousQuantityKg == 0
+    && d.newQuantityKg == d.quantityKg
+    && !exists(inventoryPath(d.inventoryId))
+    && existsAfter(inventoryPath(d.inventoryId))
+    && getAfter(inventoryPath(d.inventoryId)).data.batchId == d.batchId
+    && getAfter(inventoryPath(d.inventoryId)).data.product == d.product
+    && getAfter(inventoryPath(d.inventoryId)).data.quantityKg == d.quantityKg
+    && getAfter(inventoryPath(d.inventoryId)).data.lastMovementId == movementId
+    && getAfter(inventoryPath(d.inventoryId)).data.createdBy == request.auth.uid
+    && getAfter(inventoryPath(d.inventoryId)).data.createdAt == request.time
+    && (
+      (
+        d.product == "Cocoon"
+        && d.keys().hasAll(["classification", "silkwormCode"])
+        && validCocoonClass(d.classification)
+        && validSilkwormCode(d.silkwormCode)
+        && getAfter(inventoryPath(d.inventoryId)).data.classification
+          == d.classification
+        && getAfter(inventoryPath(d.inventoryId)).data.silkwormCode
+          == d.silkwormCode
+      ) || (
+        d.product == "Raw Silk"
+        && !d.keys().hasAny(["classification", "silkwormCode"])
+        && !getAfter(inventoryPath(d.inventoryId)).data.keys().hasAny([
+          "classification", "silkwormCode"
+        ])
+      )
+    )
+    && batchKeyMatches(d.inventoryId, d.batchId)
+    && movementUpdatesInventory(movementId, d);
+}
+
+    // New farmer purchase movements use deterministic IDs and
+    // must point to a purchase and a newly created Cocoon batch.
+    function farmerMovementLinksMatch(movementId, d) {
+      let purchase = getAfter(purchasePath(d.purchaseId)).data;
+      let inventory = getAfter(inventoryPath(d.inventoryId)).data;
+      let line = purchase.lines[d.lineIndex];
+
+      return purchase.source == "farmer_purchase"
+        && purchase.farmerId == d.farmerId
+        && purchase.recordedBy == request.auth.uid
+        && d.reason == "Farmer purchase - " + purchase.farmerNameSnapshot
+        && line.movementId == movementId
+        && line.inventoryId == d.inventoryId
+        && line.batchId == d.batchId
+        && line.quantityKg == d.quantityKg
+        && line.classification == d.classification
+        && line.silkwormCode == d.silkwormCode
+        && inventory.batchId == d.batchId
+        && inventory.product == "Cocoon"
+        && inventory.quantityKg == d.quantityKg
+        && inventory.storageLocation == line.storageLocation
+        && inventory.isDemo == false
+        && inventory.createdBy == request.auth.uid
+        && inventory.createdAt == request.time
+        && inventory.lastMovementId == movementId
+        && inventory.updatedBy == request.auth.uid;
+    }
+
+    function farmerPurchaseMovementCreate(movementId, d) {
+      return d.keys().hasAll([
+          "inventoryId", "batchId", "product",
+          "direction", "quantityKg",
+          "previousQuantityKg", "newQuantityKg",
+          "reason", "performedBy", "createdAt",
+          "source", "purchaseId", "lineIndex",
+          "farmerId", "classification", "silkwormCode"
+        ])
+        && d.keys().hasOnly([
+          "inventoryId", "batchId", "product",
+          "direction", "quantityKg",
+          "previousQuantityKg", "newQuantityKg",
+          "reason", "performedBy", "createdAt",
+          "source", "purchaseId", "lineIndex",
+          "farmerId", "classification", "silkwormCode"
+        ])
+        && validMovementFields(d)
+        && d.source == "farmer_purchase"
+        && validPurchaseId(d.purchaseId)
+        && d.lineIndex is int
+        && d.lineIndex >= 0
+        && d.lineIndex < 3
+        && d.inventoryId == movementId
+        && movementId ==
+          "farmp_" + d.purchaseId + "_" + string(d.lineIndex)
+        && d.product == "Cocoon"
+        && d.direction == "IN"
+        && d.previousQuantityKg == 0
+        && d.newQuantityKg == d.quantityKg
+        && validCocoonClass(d.classification)
+        && validSilkwormCode(d.silkwormCode)
+        && !exists(purchasePath(d.purchaseId))
+        && existsAfter(purchasePath(d.purchaseId))
+        && getAfter(purchasePath(d.purchaseId))
+          .data.lines.size() > d.lineIndex
+        && !exists(inventoryPath(d.inventoryId))
+        && existsAfter(inventoryPath(d.inventoryId))
+        && farmerMovementLinksMatch(movementId, d)
+        && batchKeyMatches(d.inventoryId, d.batchId);
+    }
+
+    
+function productionMovementCreate(movementId, d) {
+  return d.keys().hasAll([
+      "inventoryId", "batchId", "product",
+      "direction", "quantityKg",
+      "previousQuantityKg", "newQuantityKg",
+      "reason", "performedBy", "createdAt",
+      "source", "productionId"
+    ])
+    && d.keys().hasOnly([
+      "inventoryId", "batchId", "product",
+      "direction", "quantityKg",
+      "previousQuantityKg", "newQuantityKg",
+      "reason", "performedBy", "createdAt",
+      "source", "productionId",
+      "classification", "silkwormCode"
+    ])
+    && validMovementFields(d)
+    && d.source == "production"
+    && d.productionId is string
+    && movementId == "prod_" + d.productionId
+    && d.direction == "IN"
+    && d.reason == "Finished production received"
+    && exists(productionPath(d.productionId))
+    && get(productionPath(d.productionId)).data.status == "pending"
+    && get(productionPath(d.productionId)).data.batchId == d.batchId
+    && get(productionPath(d.productionId)).data.product == d.product
+    && get(productionPath(d.productionId)).data.quantityProducedKg
+      == d.quantityKg
+    && existsAfter(productionPath(d.productionId))
+    && getAfter(productionPath(d.productionId)).data.status == "received"
+    && getAfter(productionPath(d.productionId)).data.inventoryId
+      == d.inventoryId
+    && getAfter(productionPath(d.productionId)).data.movementId
+      == movementId
+    && getAfter(productionPath(d.productionId)).data.receivedBy
+      == request.auth.uid
+    && getAfter(productionPath(d.productionId)).data.receivedAt
+      == request.time
+    && productionReceiptAttributesMatch(d, d.productionId)
+    && (
+      (
+        get(productionPath(d.productionId)).data.batchMode == "new"
+        && d.inventoryId == "prod_" + d.productionId
+        && !exists(inventoryPath(d.inventoryId))
+        && d.previousQuantityKg == 0
+      ) || (
+        get(productionPath(d.productionId)).data.batchMode == "existing"
+        && exists(inventoryPath(d.inventoryId))
+        && get(productionPath(d.productionId)).data.inventoryId
+          == d.inventoryId
+        && get(inventoryPath(d.inventoryId)).data.quantityKg
+          == d.previousQuantityKg
+        && get(inventoryPath(d.inventoryId)).data.batchId == d.batchId
+        && get(inventoryPath(d.inventoryId)).data.product == d.product
+        && (
+          !d.keys().hasAny(["classification", "silkwormCode"])
+          || (
+            get(inventoryPath(d.inventoryId)).data.classification
+              == d.classification
+            && get(inventoryPath(d.inventoryId)).data.silkwormCode
+              == d.silkwormCode
+          )
+        )
+      )
+    )
+    && movementUpdatesInventory(movementId, d);
+}
+
+
+    match /stockMovements/{movementId} {
+      allow get, list: if canRead();
+
+      allow create: if admin()
+        && (
+          manualMovementCreate(
+            movementId,
+            request.resource.data
+          )
+          || productionMovementCreate(
+            movementId,
+            request.resource.data
+          )
+          || purchasedMovementCreate(
+            movementId,
+            request.resource.data
+          )
+          || farmerPurchaseMovementCreate(
+            movementId,
+            request.resource.data
+          )
+        );
+
+      // Transaction history is immutable.
+      allow update, delete: if false;
+    }
+
+    // =====================================
+    // PRODUCTION RECORD VALIDATION
+    // =====================================
+
+    function validProductionFields(d) {
+      return d.inventoryId is string
+        && validBatchId(d.batchId)
+        && validProduct(d.product)
+        && validQuantity(d.quantityProducedKg)
+        && d.productionDate is timestamp
+        && d.productionDate <= request.time
+        && d.notes is string
+        && d.notes.size() <= 300
+        && d.recordedBy == request.auth.uid
+        && d.createdAt == request.time
+        && d.isDemo == false;
+    }
+
+    // Temporary compatibility with existing Add
+    // Production code during this migration.
+    function legacyProductionCreate(d) {
+      return d.keys().hasAll([
+          "inventoryId", "batchId", "product",
+          "quantityProducedKg", "productionDate",
+          "notes", "recordedBy", "createdAt",
+          "isDemo"
+        ])
+        && d.keys().hasOnly([
+          "inventoryId", "batchId", "product",
+          "quantityProducedKg", "productionDate",
+          "notes", "recordedBy", "createdAt",
+          "isDemo"
+        ])
+        && validProductionFields(d)
+        && exists(inventoryPath(d.inventoryId))
+        && get(inventoryPath(d.inventoryId))
+          .data.batchId == d.batchId
+        && get(inventoryPath(d.inventoryId))
+          .data.product == d.product;
+    }
+
+
+function pendingProductionCreate(d) {
+  return d.keys().hasAll([
+      "batchMode", "inventoryId", "batchId",
+      "product", "storageLocation",
+      "quantityProducedKg", "productionDate",
+      "notes", "status", "recordedBy",
+      "createdAt", "isDemo"
+    ])
+    && d.keys().hasOnly([
+      "batchMode", "inventoryId", "batchId",
+      "product", "storageLocation",
+      "quantityProducedKg", "productionDate",
+      "notes", "status", "recordedBy",
+      "createdAt", "isDemo",
+      "classification", "silkwormCode"
+    ])
+    && validProductionFields(d)
+    && d.status == "pending"
+    && d.batchMode in ["existing", "new"]
+    && (
+      (
+        d.product == "Cocoon"
+        && d.keys().hasAll(["classification", "silkwormCode"])
+        && validCocoonClass(d.classification)
+        && validSilkwormCode(d.silkwormCode)
+      ) || (
+        d.product == "Raw Silk"
+        && !d.keys().hasAny(["classification", "silkwormCode"])
+      )
+    )
+    && (
+      (
+        d.batchMode == "existing"
+        && d.inventoryId.size() > 0
+        && d.storageLocation == ""
+        && exists(inventoryPath(d.inventoryId))
+        && get(inventoryPath(d.inventoryId)).data.batchId == d.batchId
+        && get(inventoryPath(d.inventoryId)).data.product == d.product
+        && (
+          d.product == "Raw Silk"
+          || (
+            get(inventoryPath(d.inventoryId)).data.classification
+              == d.classification
+            && get(inventoryPath(d.inventoryId)).data.silkwormCode
+              == d.silkwormCode
+          )
+        )
+      ) || (
+        d.batchMode == "new"
+        && d.inventoryId == ""
+        && validLocation(d.storageLocation)
+        && !exists(batchKeyPath(d.batchId))
+      )
+    );
+}
+
+
+    // Confirm receipt only once, and only if the
+    // matching Inventory + Stock-In writes are present.
+    function productionReceiptUpdate(recordId) {
+      let d = request.resource.data;
+      let movementId = "prod_" + recordId;
+
+      return resource.data.status == "pending"
+        && d.status == "received"
+        && d.diff(resource.data)
+          .affectedKeys().hasOnly([
+            "status", "inventoryId",
+            "movementId", "receivedAt", "receivedBy"
+          ])
+        && d.diff(resource.data)
+          .affectedKeys().hasAll([
+            "status", "movementId",
+            "receivedAt", "receivedBy"
+          ])
+        && d.receivedAt == request.time
+        && d.receivedBy == request.auth.uid
+        && d.movementId == movementId
+        && !exists(movementPath(movementId))
+        && existsAfter(movementPath(movementId))
+        && getAfter(movementPath(movementId))
+          .data.source == "production"
+        && getAfter(movementPath(movementId))
+          .data.productionId == recordId
+        && getAfter(movementPath(movementId))
+          .data.inventoryId == d.inventoryId
+        && getAfter(movementPath(movementId))
+          .data.batchId == d.batchId
+        && getAfter(movementPath(movementId))
+          .data.product == d.product
+        && getAfter(movementPath(movementId))
+          .data.quantityKg == d.quantityProducedKg
+        && (
+          (
+            resource.data.batchMode == "existing"
+            && d.inventoryId == resource.data.inventoryId
+          )
+          || (
+            resource.data.batchMode == "new"
+            && resource.data.inventoryId == ""
+            && d.inventoryId == "prod_" + recordId
+          )
+        )
+        && existsAfter(inventoryPath(d.inventoryId))
+        && getAfter(inventoryPath(d.inventoryId))
+          .data.lastMovementId == movementId
+        && getAfter(inventoryPath(d.inventoryId))
+          .data.quantityKg ==
+          getAfter(movementPath(movementId))
+            .data.newQuantityKg;
+    }
+
+    match /productionRecords/{recordId} {
+      allow get, list: if canRead();
+
+      allow create: if admin()
+        && (
+          legacyProductionCreate(request.resource.data)
+          || pendingProductionCreate(request.resource.data)
+        );
+
+      allow update: if admin()
+        && productionReceiptUpdate(recordId);
+
+      allow delete: if false;
+    }
+
+    // =====================================
+    // DEFAULT: DENY OTHER COLLECTIONS
+    // =====================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

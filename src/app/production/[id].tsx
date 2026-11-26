@@ -376,6 +376,25 @@ export default function ProductionDetailsScreen() {
 
         <InfoRow label="Product" value={record.product} />
 
+        {/* NEW: Display Cocoon attributes from the saved production record. */}
+        {record.product === "Cocoon" && (
+          <>
+            <InfoRow
+              label="Cocoon classification"
+              value={
+                record.classification
+                  ? `Class ${record.classification}`
+                  : "Not recorded"
+              }
+            />
+
+            <InfoRow
+              label="Silkworm Code"
+              value={record.silkwormCode ?? "Not recorded"}
+            />
+          </>
+        )}
+
         <InfoRow label="Production date" value={record.productionDate} />
 
         <InfoRow

@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from "react";
 
 import {
-    ActivityIndicator,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    View,
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
 } from "react-native";
 
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -14,32 +14,34 @@ import { router } from "expo-router";
 import { BodyText, Page, SectionHeading, Surface } from "@/components/ui/kit";
 
 import {
-    buildAnalyticsSummary,
-    subscribeToAnalyticsData,
-    type AnalyticsData,
-    type AnalyticsPeriod,
-    type AnalyticsProduct,
-    type MonthlyProduction,
+  buildAnalyticsSummary,
+  subscribeToAnalyticsData,
+  type AnalyticsData,
+  type AnalyticsPeriod,
+  type AnalyticsProduct,
+  type MonthlyProduction,
 } from "@/features/analytics/analyticsService";
+
+import FarmerAnalyticsReportSection from "@/features/farmer-analytics/components/FarmerAnalyticsReportSection";
 
 import { colors, radius } from "@/theme/tokens";
 
-// Chart settings
+type ReportsSection = "operations" | "farmers";
+
+// Original chart settings.
 const COCOON_BAR = "#21372A";
 const SILK_BAR = "#8CA893";
 
 const PERIODS: AnalyticsPeriod[] = [6, 12];
-
 const PRODUCTS: AnalyticsProduct[] = ["All", "Cocoon", "Raw Silk"];
 
 const CHART_HEIGHT = 148;
 
-// Display kilograms consistently.
 function kg(value: number): string {
   return `${value.toFixed(3)} kg`;
 }
 
-// Reusable report summary card.
+// Existing reusable report summary card.
 function StatCard({
   title,
   value,
@@ -77,7 +79,8 @@ function StatCard({
   );
 }
 
-// Monthly production bar chart.
+// Existing Monthly Production bar chart.
+// This component retains its original behavior.
 function MonthlyProductionChart({
   months,
   product,
@@ -94,7 +97,6 @@ function MonthlyProductionChart({
     months.find((month) => month.monthKey === selectedKey) ??
     months[months.length - 1];
 
-  // Find the highest value for proportional bars.
   const maximum = Math.max(
     0,
     ...months.map((month) =>
@@ -120,11 +122,19 @@ function MonthlyProductionChart({
         <Ionicons name="bar-chart-outline" size={19} color={colors.secondary} />
       </View>
 
-      {/* Chart legend */}
+      {/* Original chart legend */}
       <View style={styles.legendRow}>
         {showCocoon && (
           <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: COCOON_BAR }]} />
+            <View
+              style={[
+                styles.legendDot,
+                {
+                  backgroundColor: COCOON_BAR,
+                },
+              ]}
+            />
+
             <BodyText size={11} tone={colors.muted}>
               Cocoon
             </BodyText>
@@ -133,7 +143,15 @@ function MonthlyProductionChart({
 
         {showSilk && (
           <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: SILK_BAR }]} />
+            <View
+              style={[
+                styles.legendDot,
+                {
+                  backgroundColor: SILK_BAR,
+                },
+              ]}
+            />
+
             <BodyText size={11} tone={colors.muted}>
               Raw Silk
             </BodyText>
@@ -147,7 +165,7 @@ function MonthlyProductionChart({
           : "No production in this period"}
       </BodyText>
 
-      {/* Horizontally scrollable chart */}
+      {/* Original chart */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -205,7 +223,7 @@ function MonthlyProductionChart({
         })}
       </ScrollView>
 
-      {/* Selected month details */}
+      {/* Original selected month details */}
       {selected && (
         <View style={styles.selectedMonthDetails}>
           <BodyText size={12} weight="semibold" tone={colors.primary}>
@@ -233,8 +251,9 @@ function MonthlyProductionChart({
   );
 }
 
-// Main Reports & Analytics screen.
+// Merged Reports & Analytics screen.
 export default function ReportsScreen() {
+  // Original Operations analytics data.
   const [data, setData] = useState<AnalyticsData | null>(null);
 
   const [loading, setLoading] = useState(true);
@@ -244,7 +263,10 @@ export default function ReportsScreen() {
 
   const [product, setProduct] = useState<AnalyticsProduct>("All");
 
-  // Subscribe to the three existing Firestore collections.
+  // NEW: Select the analytics section.
+  const [section, setSection] = useState<ReportsSection>("operations");
+
+  // Original Firestore subscription.
   useEffect(() => {
     const unsubscribe = subscribeToAnalyticsData(
       (nextData) => {
@@ -270,23 +292,19 @@ export default function ReportsScreen() {
     return () => unsubscribe();
   }, []);
 
-  // Recalculate when the reporting period or product changes.
+  // Original Operations summary calculation.
   const summary = useMemo(
     () => (data ? buildAnalyticsSummary(data, period, product) : null),
     [data, period, product],
   );
 
   function goBack() {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace("/(tabs)/production");
-    }
+    router.replace("/(tabs)/more");
   }
 
   return (
     <Page>
-      {/* Back navigation */}
+      {/* Existing back navigation */}
       <Pressable
         onPress={goBack}
         style={styles.backRow}
@@ -295,11 +313,11 @@ export default function ReportsScreen() {
         <Ionicons name="arrow-back" size={20} color={colors.primary} />
 
         <BodyText size={13} weight="semibold" tone={colors.primary}>
-          Production
+          More
         </BodyText>
       </Pressable>
 
-      {/* Header */}
+      {/* Existing header */}
       <View style={styles.headerRow}>
         <View style={styles.headerText}>
           <BodyText size={13} weight="semibold" tone={colors.secondary}>
@@ -316,7 +334,7 @@ export default function ReportsScreen() {
           </BodyText>
 
           <BodyText size={13} tone={colors.muted} style={styles.subtitle}>
-            Production trends, inventory, and stock activity.
+            Production, inventory, and farmer supply insights.
           </BodyText>
         </View>
 
@@ -325,235 +343,263 @@ export default function ReportsScreen() {
         </View>
       </View>
 
-      {/* Reporting filters */}
-      <View style={styles.filtersSection}>
-        <BodyText size={12} weight="semibold" tone={colors.primary}>
-          Reporting period
-        </BodyText>
-
-        <View style={styles.chipRow}>
-          {PERIODS.map((option) => (
-            <Pressable
-              key={option}
-              onPress={() => setPeriod(option)}
-              accessibilityRole="button"
-              accessibilityState={{
-                selected: period === option,
-              }}
-              style={[styles.chip, period === option && styles.activeChip]}
+      {/* NEW: Operations / Farmers switch */}
+      <View style={styles.sectionTabs}>
+        {(["operations", "farmers"] as const).map((option) => (
+          <Pressable
+            key={option}
+            onPress={() => setSection(option)}
+            accessibilityRole="button"
+            accessibilityState={{
+              selected: section === option,
+            }}
+            style={[styles.sectionTab, section === option && styles.activeChip]}
+          >
+            <BodyText
+              size={13}
+              weight="semibold"
+              tone={section === option ? colors.surface : colors.secondary}
             >
-              <BodyText
-                size={12}
-                weight="semibold"
-                tone={period === option ? colors.surface : colors.secondary}
-              >
-                Last {option} months
-              </BodyText>
-            </Pressable>
-          ))}
-        </View>
-
-        <BodyText
-          size={12}
-          weight="semibold"
-          tone={colors.primary}
-          style={styles.productLabel}
-        >
-          Product
-        </BodyText>
-
-        <View style={styles.chipRow}>
-          {PRODUCTS.map((option) => (
-            <Pressable
-              key={option}
-              onPress={() => setProduct(option)}
-              accessibilityRole="button"
-              accessibilityState={{
-                selected: product === option,
-              }}
-              style={[styles.chip, product === option && styles.activeChip]}
-            >
-              <BodyText
-                size={12}
-                weight="semibold"
-                tone={product === option ? colors.surface : colors.secondary}
-              >
-                {option}
-              </BodyText>
-            </Pressable>
-          ))}
-        </View>
+              {option === "operations" ? "Operations" : "Farmers"}
+            </BodyText>
+          </Pressable>
+        ))}
       </View>
 
-      {/* Loading state */}
-      {loading && (
-        <Surface style={styles.stateCard}>
-          <ActivityIndicator size="large" color={colors.primary} />
-
-          <BodyText size={13} tone={colors.muted} style={styles.stateText}>
-            Loading reports...
-          </BodyText>
-        </Surface>
-      )}
-
-      {/* Error state */}
-      {!loading && error !== "" && (
-        <Surface style={styles.stateCard}>
-          <Ionicons
-            name="alert-circle-outline"
-            size={29}
-            color={colors.danger}
-          />
-
-          <BodyText size={13} tone={colors.danger} style={styles.stateText}>
-            {error}
-          </BodyText>
-        </Surface>
-      )}
-
-      {/* Analytics content */}
-      {!loading && !error && summary && (
+      {/* ===================================
+          EXISTING OPERATIONS ANALYTICS
+          =================================== */}
+      {section === "operations" && (
         <>
-          {/* Production summary */}
-          <View style={styles.section}>
-            <SectionHeading
-              title="Production summary"
-              caption={`Recorded production in the last ${period} calendar months`}
-            />
-
-            <View style={styles.statsRow}>
-              {product !== "Raw Silk" && (
-                <StatCard
-                  title="Cocoon produced"
-                  value={kg(summary.production.cocoonKg)}
-                  description="For selected period"
-                  icon="leaf-outline"
-                />
-              )}
-
-              {product !== "Cocoon" && (
-                <StatCard
-                  title="Raw silk produced"
-                  value={kg(summary.production.rawSilkKg)}
-                  description="For selected period"
-                  icon="layers-outline"
-                />
-              )}
-            </View>
-
-            <BodyText size={11} tone={colors.muted} style={styles.smallCaption}>
-              {summary.production.recordCount} production{" "}
-              {summary.production.recordCount === 1 ? "record" : "records"} in
-              this period
+          {/* Original reporting filters */}
+          <View style={styles.filtersSection}>
+            <BodyText size={12} weight="semibold" tone={colors.primary}>
+              Reporting period
             </BodyText>
-          </View>
 
-          {/* Monthly bar chart */}
-          <View style={styles.section}>
-            <SectionHeading
-              title="Monthly production trend"
-              caption="Cocoon and raw silk production by month"
-            />
-
-            <MonthlyProductionChart
-              months={summary.monthlyProduction}
-              product={product}
-            />
-          </View>
-
-          {/* Available inventory */}
-          <View style={styles.section}>
-            <SectionHeading
-              title="Current inventory"
-              caption="Live available stock (not a monthly total)"
-            />
-
-            <View style={styles.statsRow}>
-              {product !== "Raw Silk" && (
-                <StatCard
-                  title="Cocoon stock"
-                  value={kg(summary.inventory.cocoonKg)}
-                  description="Currently available"
-                  icon="cube-outline"
-                />
-              )}
-
-              {product !== "Cocoon" && (
-                <StatCard
-                  title="Raw silk stock"
-                  value={kg(summary.inventory.rawSilkKg)}
-                  description="Currently available"
-                  icon="albums-outline"
-                />
-              )}
+            <View style={styles.chipRow}>
+              {PERIODS.map((option) => (
+                <Pressable
+                  key={option}
+                  onPress={() => setPeriod(option)}
+                  accessibilityRole="button"
+                  accessibilityState={{
+                    selected: period === option,
+                  }}
+                  style={[styles.chip, period === option && styles.activeChip]}
+                >
+                  <BodyText
+                    size={12}
+                    weight="semibold"
+                    tone={period === option ? colors.surface : colors.secondary}
+                  >
+                    Last {option} months
+                  </BodyText>
+                </Pressable>
+              ))}
             </View>
-
-            <BodyText size={11} tone={colors.muted} style={styles.smallCaption}>
-              {summary.inventory.batchCount} inventory{" "}
-              {summary.inventory.batchCount === 1 ? "batch" : "batches"} in this
-              selection
-            </BodyText>
-          </View>
-
-          {/* Stock movement summary */}
-          <View style={styles.section}>
-            <SectionHeading
-              title="Stock movement summary"
-              caption={`Transactions within the last ${period} calendar months`}
-            />
-
-            <View style={styles.statsRow}>
-              <StatCard
-                title="Stock-In"
-                value={kg(summary.stockMovements.stockInKg)}
-                description="Received / added"
-                icon="arrow-down-circle-outline"
-              />
-
-              <StatCard
-                title="Stock-Out"
-                value={kg(summary.stockMovements.stockOutKg)}
-                description="Released / removed"
-                icon="arrow-up-circle-outline"
-              />
-            </View>
-
-            <BodyText size={11} tone={colors.muted} style={styles.smallCaption}>
-              {summary.stockMovements.transactionCount} stock{" "}
-              {summary.stockMovements.transactionCount === 1
-                ? "transaction"
-                : "transactions"}{" "}
-              in this period
-            </BodyText>
-          </View>
-
-          {/* Sample data identification */}
-          <View style={styles.footerNote}>
-            <Ionicons
-              name="information-circle-outline"
-              size={17}
-              color={colors.secondary}
-            />
 
             <BodyText
-              size={11}
-              tone={colors.secondary}
-              style={styles.footerText}
+              size={12}
+              weight="semibold"
+              tone={colors.primary}
+              style={styles.productLabel}
             >
-              {summary.hasSampleData
-                ? "Contains sample records. Figures are for prototype testing, not actual PTRI production. "
-                : ""}
-              Production, inventory balances, and stock movements are separate
-              measurements.
+              Product
             </BodyText>
+
+            <View style={styles.chipRow}>
+              {PRODUCTS.map((option) => (
+                <Pressable
+                  key={option}
+                  onPress={() => setProduct(option)}
+                  accessibilityRole="button"
+                  accessibilityState={{
+                    selected: product === option,
+                  }}
+                  style={[styles.chip, product === option && styles.activeChip]}
+                >
+                  <BodyText
+                    size={12}
+                    weight="semibold"
+                    tone={
+                      product === option ? colors.surface : colors.secondary
+                    }
+                  >
+                    {option}
+                  </BodyText>
+                </Pressable>
+              ))}
+            </View>
           </View>
+
+          {/* Original loading state */}
+          {loading && (
+            <Surface style={styles.stateCard}>
+              <ActivityIndicator size="large" color={colors.primary} />
+
+              <BodyText size={13} tone={colors.muted} style={styles.stateText}>
+                Loading reports...
+              </BodyText>
+            </Surface>
+          )}
+
+          {/* Original error state */}
+          {!loading && error !== "" && (
+            <Surface style={styles.stateCard}>
+              <Ionicons
+                name="alert-circle-outline"
+                size={29}
+                color={colors.danger}
+              />
+
+              <BodyText size={13} tone={colors.danger} style={styles.stateText}>
+                {error}
+              </BodyText>
+            </Surface>
+          )}
+
+          {/* Original Operations content */}
+          {!loading && !error && summary && (
+            <>
+              {/* Production summary */}
+              <View style={styles.section}>
+                <SectionHeading
+                  title="Production summary"
+                  caption={`Recorded production in the last ${period} calendar months`}
+                />
+
+                <View style={styles.statsRow}>
+                  {product !== "Raw Silk" && (
+                    <StatCard
+                      title="Cocoon produced"
+                      value={kg(summary.production.cocoonKg)}
+                      description="For selected period"
+                      icon="leaf-outline"
+                    />
+                  )}
+
+                  {product !== "Cocoon" && (
+                    <StatCard
+                      title="Raw silk produced"
+                      value={kg(summary.production.rawSilkKg)}
+                      description="For selected period"
+                      icon="layers-outline"
+                    />
+                  )}
+                </View>
+
+                <BodyText
+                  size={11}
+                  tone={colors.muted}
+                  style={styles.smallCaption}
+                >
+                  {summary.production.recordCount} production{" "}
+                  {summary.production.recordCount === 1 ? "record" : "records"}{" "}
+                  in this period
+                </BodyText>
+              </View>
+
+              {/* Original monthly graph */}
+              <View style={styles.section}>
+                <SectionHeading
+                  title="Monthly production trend"
+                  caption="Cocoon and raw silk production by month"
+                />
+
+                <MonthlyProductionChart
+                  months={summary.monthlyProduction}
+                  product={product}
+                />
+              </View>
+
+              {/* Original current inventory */}
+              <View style={styles.section}>
+                <SectionHeading
+                  title="Current inventory"
+                  caption="Live available stock (not a monthly total)"
+                />
+
+                <View style={styles.statsRow}>
+                  {product !== "Raw Silk" && (
+                    <StatCard
+                      title="Cocoon stock"
+                      value={kg(summary.inventory.cocoonKg)}
+                      description="Currently available"
+                      icon="cube-outline"
+                    />
+                  )}
+
+                  {product !== "Cocoon" && (
+                    <StatCard
+                      title="Raw silk stock"
+                      value={kg(summary.inventory.rawSilkKg)}
+                      description="Currently available"
+                      icon="albums-outline"
+                    />
+                  )}
+                </View>
+
+                <BodyText
+                  size={11}
+                  tone={colors.muted}
+                  style={styles.smallCaption}
+                >
+                  {summary.inventory.batchCount} inventory{" "}
+                  {summary.inventory.batchCount === 1 ? "batch" : "batches"} in
+                  this selection
+                </BodyText>
+              </View>
+
+              {/* Original movement summary */}
+              <View style={styles.section}>
+                <SectionHeading
+                  title="Stock movement summary"
+                  caption={`Transactions within the last ${period} calendar months`}
+                />
+
+                <View style={styles.statsRow}>
+                  <StatCard
+                    title="Stock-In"
+                    value={kg(summary.stockMovements.stockInKg)}
+                    description="Received / added"
+                    icon="arrow-down-circle-outline"
+                  />
+
+                  <StatCard
+                    title="Stock-Out"
+                    value={kg(summary.stockMovements.stockOutKg)}
+                    description="Released / removed"
+                    icon="arrow-up-circle-outline"
+                  />
+                </View>
+
+                <BodyText
+                  size={11}
+                  tone={colors.muted}
+                  style={styles.smallCaption}
+                >
+                  {summary.stockMovements.transactionCount} stock{" "}
+                  {summary.stockMovements.transactionCount === 1
+                    ? "transaction"
+                    : "transactions"}{" "}
+                  in this period
+                </BodyText>
+              </View>
+            </>
+          )}
         </>
       )}
+
+      {/* ===================================
+          NEW FARMER ANALYTICS
+          =================================== */}
+      {section === "farmers" && <FarmerAnalyticsReportSection />}
     </Page>
   );
 }
 
-// Screen styling.
+// Original styling plus new tab styles.
 const styles = StyleSheet.create({
   backRow: {
     flexDirection: "row",
@@ -587,6 +633,25 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
+
+  // NEW: Reports section tabs.
+  sectionTabs: {
+    flexDirection: "row",
+    gap: 9,
+    marginTop: 25,
+  },
+  sectionTab: {
+    flex: 1,
+    minHeight: 46,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+
+  // Existing styles.
   filtersSection: {
     marginTop: 27,
   },

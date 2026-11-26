@@ -13,6 +13,13 @@ import {
 
 import { auth, db } from "@/services/firebase/config";
 
+import {
+  COCOON_CLASSIFICATIONS,
+  SILKWORM_CODES,
+  type CocoonClassification,
+  type SilkwormCode,
+} from "@/features/inventory/inventoryService";
+
 export type MovementDirection = "IN" | "OUT";
 export type StockProduct = "Cocoon" | "Raw Silk";
 
@@ -23,13 +30,14 @@ export interface StockMovementInput {
   reason: string;
 }
 
-// Register an external Stock-In directly into a new inventory batch.
 export interface NewBatchStockInInput {
   batchId: string;
   product: StockProduct;
   storageLocation: string;
   quantityKg: number;
   reason: string;
+  classification?: CocoonClassification;
+  silkwormCode?: SilkwormCode;
 }
 
 export interface StockMovementRecord {
@@ -45,6 +53,16 @@ export interface StockMovementRecord {
   performedBy: string;
   createdAt: string;
   createdAtMillis: number;
+  classification?: CocoonClassification;
+  silkwormCode?: SilkwormCode;
+}
+
+function validClassification(value: unknown): value is CocoonClassification {
+  return COCOON_CLASSIFICATIONS.some((option) => option === value);
+}
+
+function validSilkwormCode(value: unknown): value is SilkwormCode {
+  return SILKWORM_CODES.some((option) => option === value);
 }
 
 // Convert kilograms to three decimal places.
@@ -76,7 +94,6 @@ function validateReason(reason: string): string {
   return cleaned;
 }
 
-// Validate the requested stock movement.
 function validateMovement(input: StockMovementInput) {
   const inventoryId = input.inventoryId.trim();
   const reason = input.reason.trim();
@@ -115,7 +132,6 @@ function validateMovement(input: StockMovementInput) {
   };
 }
 
-// Validate a first receipt into a newly registered inventory batch.
 function validateNewBatchStockIn(input: NewBatchStockInInput) {
   const batchId = input.batchId.trim().toUpperCase();
   const storageLocation = input.storageLocation.trim();
@@ -132,16 +148,36 @@ function validateNewBatchStockIn(input: NewBatchStockInInput) {
     throw new Error("Enter a storage location (up to 100 characters).");
   }
 
+  if (input.product === "Cocoon") {
+    if (!validClassification(input.classification)) {
+      throw new Error("Select a valid Cocoon classification (AA, A, B or C).");
+    }
+
+    if (!validSilkwormCode(input.silkwormCode)) {
+      throw new Error("Select a valid Silkworm Code (SW101–SW116).");
+    }
+  } else if (
+    input.classification !== undefined ||
+    input.silkwormCode !== undefined
+  ) {
+    throw new Error("Cocoon attributes do not apply to Raw Silk.");
+  }
+
   return {
     batchId,
     product: input.product,
     storageLocation,
     quantityKg: validateQuantity(input.quantityKg),
     reason: validateReason(input.reason),
+    ...(input.product === "Cocoon"
+      ? {
+          classification: input.classification as CocoonClassification,
+          silkwormCode: input.silkwormCode as SilkwormCode,
+        }
+      : {}),
   };
 }
 
-// Safely read the signed-in Firebase account.
 function getCurrentUserId(): string {
   const user = auth.currentUser;
 
@@ -152,7 +188,10 @@ function getCurrentUserId(): string {
   return user.uid;
 }
 
-// Record Stock-In or Stock-Out atomically for an existing inventory batch.
+// ========================================
+// EXISTING BATCH STOCK-IN / STOCK-OUT
+// ========================================
+
 export async function recordStockMovement(
   input: StockMovementInput,
 ): Promise<string> {
@@ -160,10 +199,10 @@ export async function recordStockMovement(
   const values = validateMovement(input);
 
   const inventoryRef = doc(db, "inventory", values.inventoryId);
+
   const movementRef = doc(collection(db, "stockMovements"));
 
   await runTransaction(db, async (transaction) => {
-    // Read the latest inventory balance.
     const inventorySnapshot = await transaction.get(inventoryRef);
 
     if (!inventorySnapshot.exists()) {
@@ -188,9 +227,22 @@ export async function recordStockMovement(
       throw new Error("Invalid available stock balance.");
     }
 
+    // Only receive more Cocoons into an
+    // existing batch whose attributes are known.
+    if (values.direction === "IN" && inventory.product === "Cocoon") {
+      if (
+        !validClassification(inventory.classification) ||
+        !validSilkwormCode(inventory.silkwormCode)
+      ) {
+        throw new Error(
+          "This Cocoon batch has no verified classification or Silkworm Code. " +
+            "Use a new batch or verify the existing batch before receiving stock.",
+        );
+      }
+    }
+
     const previousQuantityKg = inventory.quantityKg;
 
-    // Prevent a Stock-Out larger than available stock.
     if (values.direction === "OUT" && values.quantityKg > previousQuantityKg) {
       throw new Error(
         `Insufficient stock. Only ${previousQuantityKg.toFixed(3)} kg is available.`,
@@ -206,7 +258,6 @@ export async function recordStockMovement(
       throw new Error("The resulting inventory balance is invalid.");
     }
 
-    // Update the inventory balance and link its latest movement record.
     transaction.update(inventoryRef, {
       quantityKg: newQuantityKg,
       lastMovementId: movementRef.id,
@@ -214,7 +265,8 @@ export async function recordStockMovement(
       updatedBy: userId,
     });
 
-    // Create the permanent transaction history entry.
+    // Capture the inherited Cocoon attributes
+    // only for Cocoon Stock-In.
     transaction.set(movementRef, {
       inventoryId: values.inventoryId,
       batchId: inventory.batchId,
@@ -226,27 +278,37 @@ export async function recordStockMovement(
       reason: values.reason,
       performedBy: userId,
       createdAt: serverTimestamp(),
+
+      ...(values.direction === "IN" && inventory.product === "Cocoon"
+        ? {
+            classification: inventory.classification as CocoonClassification,
+            silkwormCode: inventory.silkwormCode as SilkwormCode,
+          }
+        : {}),
     });
   });
 
   return movementRef.id;
 }
 
-// Create a new batch and its first Stock-In in the SAME transaction.
-// This is not a production event; no productionRecords document is created.
+// ========================================
+// NEW BATCH STOCK-IN
+// ========================================
+
 export async function recordNewBatchStockIn(
   input: NewBatchStockInInput,
 ): Promise<string> {
   const userId = getCurrentUserId();
+
   const values = validateNewBatchStockIn(input);
 
   const inventoryRef = doc(collection(db, "inventory"));
+
   const batchKeyRef = doc(db, "inventoryBatchKeys", values.batchId);
+
   const movementRef = doc(collection(db, "stockMovements"));
 
   await runTransaction(db, async (transaction) => {
-    // The registry prevents duplicate batch IDs,
-    // including batches created through Production.
     const existingBatchKey = await transaction.get(batchKeyRef);
 
     if (existingBatchKey.exists()) {
@@ -255,29 +317,34 @@ export async function recordNewBatchStockIn(
       );
     }
 
-    // Starting balance equals the amount received from the farmer/supplier.
+    // Create inventory and the first Stock-In
+    // atomically, without adding Production.
     transaction.set(inventoryRef, {
       batchId: values.batchId,
       product: values.product,
       quantityKg: values.quantityKg,
       storageLocation: values.storageLocation,
-      isDemo: true,
+
+      isDemo: false,
       createdAt: serverTimestamp(),
       createdBy: userId,
       lastUpdated: serverTimestamp(),
       updatedBy: userId,
       lastMovementId: movementRef.id,
+
+      ...(values.product === "Cocoon"
+        ? {
+            classification: values.classification,
+            silkwormCode: values.silkwormCode,
+          }
+        : {}),
     });
 
-    // Reserve the batch ID using the same registry
-    // as Add Inventory and Production.
     transaction.set(batchKeyRef, {
       inventoryId: inventoryRef.id,
       batchId: values.batchId,
     });
 
-    // Record the first incoming movement;
-    // do not create a Production record.
     transaction.set(movementRef, {
       inventoryId: inventoryRef.id,
       batchId: values.batchId,
@@ -289,13 +356,23 @@ export async function recordNewBatchStockIn(
       reason: values.reason,
       performedBy: userId,
       createdAt: serverTimestamp(),
+
+      ...(values.product === "Cocoon"
+        ? {
+            classification: values.classification,
+            silkwormCode: values.silkwormCode,
+          }
+        : {}),
     });
   });
 
   return movementRef.id;
 }
 
-// Convert Firestore documents into movement records.
+// ========================================
+// MOVEMENT DOCUMENT MAPPING
+// ========================================
+
 function mapMovement(
   id: string,
   data: Record<string, unknown>,
@@ -330,10 +407,17 @@ function mapMovement(
     performedBy: data.performedBy,
     createdAt: date ? date.toLocaleString("en-PH") : "Pending",
     createdAtMillis: date?.getTime() ?? 0,
+
+    classification: validClassification(data.classification)
+      ? data.classification
+      : undefined,
+
+    silkwormCode: validSilkwormCode(data.silkwormCode)
+      ? data.silkwormCode
+      : undefined,
   };
 }
 
-// Listen to all stock movement records.
 export function subscribeToStockMovements(
   onData: (records: StockMovementRecord[]) => void,
   onError: (error: FirestoreError) => void,
@@ -359,7 +443,6 @@ export function subscribeToStockMovements(
   );
 }
 
-// Listen to movements for one inventory batch.
 export function subscribeToBatchMovements(
   inventoryId: string,
   onData: (records: StockMovementRecord[]) => void,

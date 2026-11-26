@@ -1,19 +1,25 @@
 import {
-    addDoc,
-    collection,
-    doc,
-    getDoc,
-    getDocs,
-    query,
-    runTransaction,
-    serverTimestamp,
-    Timestamp,
-    where,
+  addDoc,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  runTransaction,
+  serverTimestamp,
+  Timestamp,
+  where,
 } from "firebase/firestore";
 
 import { auth, db } from "@/services/firebase/config";
 
-import type { InventoryProduct } from "@/features/inventory/inventoryService";
+import {
+  COCOON_CLASSIFICATIONS,
+  SILKWORM_CODES,
+  type CocoonClassification,
+  type InventoryProduct,
+  type SilkwormCode,
+} from "@/features/inventory/inventoryService";
 
 export type ProductionBatchMode = "existing" | "new";
 
@@ -26,12 +32,22 @@ export interface NewProductionInput {
   quantityProducedKg: number;
   productionDate: string;
   notes: string;
+  classification?: CocoonClassification;
+  silkwormCode?: SilkwormCode;
 }
 
 export interface ProductionReceiptResult {
   inventoryId: string;
   movementId: string;
   newQuantityKg: number;
+}
+
+function validClass(value: unknown): value is CocoonClassification {
+  return COCOON_CLASSIFICATIONS.some((option) => option === value);
+}
+
+function validCode(value: unknown): value is SilkwormCode {
+  return SILKWORM_CODES.some((option) => option === value);
 }
 
 function requireUser(): string {
@@ -127,6 +143,11 @@ export async function createPendingProduction(
 
   let inventoryId = "";
 
+  let cocoonAttributes: {
+    classification: CocoonClassification;
+    silkwormCode: SilkwormCode;
+  } | null = null;
+
   if (input.batchMode === "existing") {
     inventoryId = input.inventoryId.trim();
 
@@ -145,13 +166,41 @@ export async function createPendingProduction(
     if (existing.batchId !== batchId || existing.product !== input.product) {
       throw new Error("The product and inventory batch do not match.");
     }
+
+    // Existing Cocoon production inherits
+    // attributes from the selected Inventory batch.
+    if (input.product === "Cocoon") {
+      if (
+        !validClass(existing.classification) ||
+        !validCode(existing.silkwormCode)
+      ) {
+        throw new Error(
+          "This Cocoon batch has no verified classification or Silkworm Code. " +
+            "Verify the batch before adding production to it.",
+        );
+      }
+
+      if (
+        (input.classification !== undefined &&
+          input.classification !== existing.classification) ||
+        (input.silkwormCode !== undefined &&
+          input.silkwormCode !== existing.silkwormCode)
+      ) {
+        throw new Error("Cocoon attributes do not match the selected batch.");
+      }
+
+      cocoonAttributes = {
+        classification: existing.classification,
+        silkwormCode: existing.silkwormCode,
+      };
+    }
   } else {
+    // New production output batch.
     if (storageLocation.length === 0 || storageLocation.length > 100) {
       throw new Error("Enter a storage location (1–100 characters).");
     }
 
-    // Check existing inventory records, including
-    // older batches created before the key registry.
+    // Check old records as well as the batch-key registry.
     const duplicates = await getDocs(
       query(collection(db, "inventory"), where("batchId", "==", batchId)),
     );
@@ -165,8 +214,32 @@ export async function createPendingProduction(
     if (key.exists()) {
       throw new Error("This batch ID is already reserved.");
     }
+
+    if (input.product === "Cocoon") {
+      if (!validClass(input.classification)) {
+        throw new Error("Select a Cocoon classification (AA, A, B, or C).");
+      }
+
+      if (!validCode(input.silkwormCode)) {
+        throw new Error("Select a Silkworm Code (SW101–SW116).");
+      }
+
+      cocoonAttributes = {
+        classification: input.classification,
+        silkwormCode: input.silkwormCode,
+      };
+    }
   }
 
+  if (
+    input.product === "Raw Silk" &&
+    (input.classification !== undefined || input.silkwormCode !== undefined)
+  ) {
+    throw new Error("Cocoon attributes do not apply to Raw Silk production.");
+  }
+
+  // Save production as Pending.
+  // Inventory quantity is NOT changed here.
   const reference = await addDoc(collection(db, "productionRecords"), {
     batchMode: input.batchMode,
     inventoryId,
@@ -176,13 +249,13 @@ export async function createPendingProduction(
     quantityProducedKg: grams / 1000,
     productionDate: Timestamp.fromDate(productionDate),
     notes,
+    ...(cocoonAttributes ?? {}),
     status: "pending",
     recordedBy: uid,
     createdAt: serverTimestamp(),
-    isDemo: true,
+    isDemo: false,
   });
 
-  // No inventory quantity is changed yet.
   return reference.id;
 }
 
@@ -201,8 +274,7 @@ export async function confirmProductionReceipt(
 
   const productionRef = doc(db, "productionRecords", productionId);
 
-  // A deterministic ID prevents the same production
-  // from generating multiple Stock-In records.
+  // Deterministic ID prevents duplicate receipts.
   const movementId = `prod_${productionId}`;
 
   const movementRef = doc(db, "stockMovements", movementId);
@@ -210,7 +282,7 @@ export async function confirmProductionReceipt(
   return runTransaction(
     db,
     async (transaction): Promise<ProductionReceiptResult> => {
-      // All Firestore reads happen before writes.
+      // All transaction reads happen before writes.
       const productionSnapshot = await transaction.get(productionRef);
 
       if (!productionSnapshot.exists()) {
@@ -242,6 +314,39 @@ export async function confirmProductionReceipt(
       const batchId = validBatchId(String(production.batchId));
 
       const producedGrams = validateKg(production.quantityProducedKg);
+
+      // Compatibility: already-pending Cocoon
+      // records may not have these attributes.
+      const hasClass = validClass(production.classification);
+
+      const hasCode = validCode(production.silkwormCode);
+
+      if (
+        production.product === "Cocoon" &&
+        (hasClass !== hasCode ||
+          (production.classification !== undefined && !hasClass) ||
+          (production.silkwormCode !== undefined && !hasCode))
+      ) {
+        throw new Error("Invalid Cocoon attributes on the production record.");
+      }
+
+      if (
+        production.product === "Raw Silk" &&
+        (production.classification !== undefined ||
+          production.silkwormCode !== undefined)
+      ) {
+        throw new Error(
+          "Raw Silk production contains unexpected Cocoon attributes.",
+        );
+      }
+
+      const cocoonAttributes =
+        production.product === "Cocoon" && hasClass && hasCode
+          ? {
+              classification: production.classification as CocoonClassification,
+              silkwormCode: production.silkwormCode as SilkwormCode,
+            }
+          : null;
 
       const existingMovement = await transaction.get(movementRef);
 
@@ -297,6 +402,18 @@ export async function confirmProductionReceipt(
           throw new Error("Invalid current inventory balance.");
         }
 
+        // Prevent Cocoon attributes from conflicting.
+        if (
+          production.product === "Cocoon" &&
+          cocoonAttributes &&
+          (inventory.classification !== cocoonAttributes.classification ||
+            inventory.silkwormCode !== cocoonAttributes.silkwormCode)
+        ) {
+          throw new Error(
+            "The Cocoon classification or Silkworm Code no longer matches the inventory batch.",
+          );
+        }
+
         previousGrams = Math.round(currentKg * 1000);
       }
 
@@ -324,15 +441,17 @@ export async function confirmProductionReceipt(
 
       const newQuantityKg = newGrams / 1000;
 
-      // At this point all reads are complete.
-
+      // All reads complete. Begin atomic writes.
       if (isNewBatch) {
         transaction.set(inventoryRef, {
           batchId,
           product: production.product,
           quantityKg: newQuantityKg,
           storageLocation: production.storageLocation,
-          isDemo: true,
+
+          ...(cocoonAttributes ?? {}),
+
+          isDemo: false,
           createdAt: serverTimestamp(),
           createdBy: uid,
           lastUpdated: serverTimestamp(),
@@ -357,7 +476,7 @@ export async function confirmProductionReceipt(
         });
       }
 
-      // Create the linked Stock-In audit entry.
+      // Linked Stock-In audit entry.
       transaction.set(movementRef, {
         inventoryId,
         batchId,
@@ -369,11 +488,14 @@ export async function confirmProductionReceipt(
         reason: "Finished production received",
         source: "production",
         productionId,
+
+        ...(cocoonAttributes ?? {}),
+
         performedBy: uid,
         createdAt: serverTimestamp(),
       });
 
-      // Mark the production as received.
+      // Confirm receipt only once.
       transaction.update(productionRef, {
         status: "received",
         inventoryId,

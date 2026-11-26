@@ -29,7 +29,7 @@ const CHART_HEIGHT = 124;
 // HELPERS
 // ==========================================
 
-function formatKg(quantity: number, decimals = 1): string {
+function formatKg(quantity: number, decimals = 3): string {
   return `${quantity.toFixed(decimals)} kg`;
 }
 
@@ -638,13 +638,6 @@ export default function DashboardScreen() {
               />
             </View>
           </View>
-
-          {/* Small sample-data note */}
-          {summary.hasSampleData && (
-            <BodyText size={11} tone={colors.muted} style={styles.footer}>
-              Dashboard includes sample records for prototype testing.
-            </BodyText>
-          )}
         </>
       )}
     </Page>

@@ -14,9 +14,13 @@ import { router } from "expo-router";
 import { BodyText, Page, Surface } from "@/components/ui/kit";
 
 import {
+  COCOON_CLASSIFICATIONS,
+  SILKWORM_CODES,
+  type CocoonClassification,
   type InventoryFormInput,
   type InventoryProduct,
   type InventoryRecord,
+  type SilkwormCode,
 } from "@/features/inventory/inventoryService";
 
 import { colors, fonts, radius } from "@/theme/tokens";
@@ -44,6 +48,14 @@ export default function InventoryForm({ mode, initialRecord, onSave }: Props) {
     initialRecord?.storageLocation ?? "",
   );
 
+  const [classification, setClassification] = useState<
+    CocoonClassification | ""
+  >(initialRecord?.classification ?? "");
+
+  const [silkwormCode, setSilkwormCode] = useState<SilkwormCode | "">(
+    initialRecord?.silkwormCode ?? "",
+  );
+
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -53,7 +65,9 @@ export default function InventoryForm({ mode, initialRecord, onSave }: Props) {
     setError("");
 
     const cleanedBatch = batchId.trim().toUpperCase();
+
     const cleanedLocation = location.trim();
+
     const parsedQuantity = Number(quantity.trim());
 
     if (!/^[A-Z0-9-]{3,40}$/.test(cleanedBatch)) {
@@ -77,6 +91,19 @@ export default function InventoryForm({ mode, initialRecord, onSave }: Props) {
       }
     }
 
+    // Require both attributes for new Cocoon stock.
+    if (!isEdit && product === "Cocoon") {
+      if (!classification) {
+        setError("Select the Cocoon classification.");
+        return;
+      }
+
+      if (!silkwormCode) {
+        setError("Select the Silkworm Code.");
+        return;
+      }
+    }
+
     setSaving(true);
 
     try {
@@ -85,6 +112,16 @@ export default function InventoryForm({ mode, initialRecord, onSave }: Props) {
         product,
         quantityKg: parsedQuantity,
         storageLocation: cleanedLocation,
+
+        // Do not submit these fields for Raw Silk
+        // or during Edit Inventory.
+        ...(!isEdit && product === "Cocoon"
+          ? {
+              classification: classification as CocoonClassification,
+
+              silkwormCode: silkwormCode as SilkwormCode,
+            }
+          : {}),
       });
     } catch (caughtError: unknown) {
       const message =
@@ -106,17 +143,20 @@ export default function InventoryForm({ mode, initialRecord, onSave }: Props) {
 
   return (
     <Page>
+      {/* Back navigation */}
       <Pressable
         onPress={() => router.back()}
         style={styles.back}
         accessibilityRole="button"
       >
         <Ionicons name="arrow-back" size={20} color={colors.primary} />
+
         <BodyText size={13} weight="semibold" tone={colors.primary}>
           Inventory
         </BodyText>
       </Pressable>
 
+      {/* Heading */}
       <BodyText size={13} weight="semibold" tone={colors.secondary}>
         CocoonTrack
       </BodyText>
@@ -146,6 +186,7 @@ export default function InventoryForm({ mode, initialRecord, onSave }: Props) {
           Batch information
         </BodyText>
 
+        {/* Batch ID */}
         <BodyText
           size={12}
           weight="semibold"
@@ -171,6 +212,7 @@ export default function InventoryForm({ mode, initialRecord, onSave }: Props) {
           Use a unique batch identifier.
         </BodyText>
 
+        {/* Product */}
         <BodyText
           size={12}
           weight="semibold"
@@ -185,6 +227,7 @@ export default function InventoryForm({ mode, initialRecord, onSave }: Props) {
             <BodyText size={13} weight="semibold" tone={colors.primary}>
               {product}
             </BodyText>
+
             <Ionicons
               name="lock-closed-outline"
               size={17}
@@ -227,6 +270,126 @@ export default function InventoryForm({ mode, initialRecord, onSave }: Props) {
           </View>
         )}
 
+        {/* NEW: Cocoon attributes */}
+        {product === "Cocoon" && (
+          <View style={styles.cocoonSection}>
+            <BodyText
+              size={12}
+              weight="semibold"
+              tone={colors.text}
+              style={styles.label}
+            >
+              Cocoon classification
+              {isEdit ? "" : " *"}
+            </BodyText>
+
+            {isEdit ? (
+              <View style={styles.readOnlyBox}>
+                <BodyText size={13} weight="semibold" tone={colors.primary}>
+                  {classification ? `Class ${classification}` : "Not recorded"}
+                </BodyText>
+
+                <Ionicons
+                  name="lock-closed-outline"
+                  size={17}
+                  color={colors.muted}
+                />
+              </View>
+            ) : (
+              <View style={styles.classificationRow}>
+                {COCOON_CLASSIFICATIONS.map((option) => {
+                  const selected = classification === option;
+
+                  return (
+                    <Pressable
+                      key={option}
+                      disabled={saving}
+                      onPress={() => setClassification(option)}
+                      accessibilityRole="button"
+                      accessibilityState={{
+                        selected,
+                      }}
+                      style={[
+                        styles.classButton,
+                        selected && styles.selectedProduct,
+                      ]}
+                    >
+                      <BodyText
+                        size={12}
+                        weight="semibold"
+                        tone={selected ? colors.surface : colors.secondary}
+                      >
+                        Class {option}
+                      </BodyText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+
+            <BodyText
+              size={12}
+              weight="semibold"
+              tone={colors.text}
+              style={styles.label}
+            >
+              Silkworm Code
+              {isEdit ? "" : " *"}
+            </BodyText>
+
+            {isEdit ? (
+              <View style={styles.readOnlyBox}>
+                <BodyText size={13} weight="semibold" tone={colors.primary}>
+                  {silkwormCode || "Not recorded"}
+                </BodyText>
+
+                <Ionicons
+                  name="lock-closed-outline"
+                  size={17}
+                  color={colors.muted}
+                />
+              </View>
+            ) : (
+              <View style={styles.silkwormGrid}>
+                {SILKWORM_CODES.map((option) => {
+                  const selected = silkwormCode === option;
+
+                  return (
+                    <Pressable
+                      key={option}
+                      disabled={saving}
+                      onPress={() => setSilkwormCode(option)}
+                      accessibilityRole="button"
+                      accessibilityState={{
+                        selected,
+                      }}
+                      style={[
+                        styles.codeButton,
+                        selected && styles.selectedProduct,
+                      ]}
+                    >
+                      <BodyText
+                        size={12}
+                        weight="semibold"
+                        tone={selected ? colors.surface : colors.secondary}
+                      >
+                        {option}
+                      </BodyText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+
+            {!isEdit && (
+              <BodyText size={11} tone={colors.muted} style={styles.helper}>
+                Record the grade and Silkworm Code of the existing Cocoon batch.
+              </BodyText>
+            )}
+          </View>
+        )}
+
+        {/* Quantity */}
         <BodyText
           size={12}
           weight="semibold"
@@ -266,6 +429,7 @@ export default function InventoryForm({ mode, initialRecord, onSave }: Props) {
             : "Enter only stock already available before recording it in CocoonTrack. Do not include quantities already saved through Production."}
         </BodyText>
 
+        {/* Storage */}
         <BodyText
           size={12}
           weight="semibold"
@@ -286,6 +450,7 @@ export default function InventoryForm({ mode, initialRecord, onSave }: Props) {
         />
       </Surface>
 
+      {/* Error message */}
       {error !== "" && (
         <View style={styles.errorBox}>
           <Ionicons
@@ -293,12 +458,14 @@ export default function InventoryForm({ mode, initialRecord, onSave }: Props) {
             size={19}
             color={colors.danger}
           />
+
           <BodyText size={12} tone={colors.danger} style={styles.errorText}>
             {error}
           </BodyText>
         </View>
       )}
 
+      {/* Save */}
       <Pressable
         onPress={handleSave}
         disabled={saving}
@@ -322,6 +489,7 @@ export default function InventoryForm({ mode, initialRecord, onSave }: Props) {
         )}
       </Pressable>
 
+      {/* Cancel */}
       <Pressable
         onPress={() => router.back()}
         disabled={saving}
@@ -395,6 +563,45 @@ const styles = StyleSheet.create({
   selectedProduct: {
     backgroundColor: colors.primary,
     borderColor: colors.primary,
+  },
+  cocoonSection: {
+    marginBottom: 20,
+  },
+  classificationRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginBottom: 20,
+  },
+  classButton: {
+    flex: 1,
+    minHeight: 46,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.small,
+    backgroundColor: colors.surface,
+  },
+  selectedClassButton: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  silkwormGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    rowGap: 8,
+    marginBottom: 2,
+  },
+  codeButton: {
+    width: "23%",
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.small,
+    backgroundColor: colors.surface,
   },
   readOnlyBox: {
     minHeight: 50,

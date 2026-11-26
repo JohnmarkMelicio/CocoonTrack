@@ -9,12 +9,17 @@ import {
 
 import { db } from "@/services/firebase/config";
 
-import type { InventoryProduct } from "@/features/inventory/inventoryService";
+import {
+  COCOON_CLASSIFICATIONS,
+  SILKWORM_CODES,
+  type CocoonClassification,
+  type InventoryProduct,
+  type SilkwormCode,
+} from "@/features/inventory/inventoryService";
 
 import { createPendingProduction } from "@/features/production/productionWorkflowService";
 
 export type ProductionStatus = "pending" | "received" | "legacy";
-
 export type ProductionBatchMode = "existing" | "new" | "legacy";
 
 export interface ProductionRecord {
@@ -28,13 +33,16 @@ export interface ProductionRecord {
   recordedBy: string;
   createdAt: string;
   isDemo: boolean;
-
   status: ProductionStatus;
   batchMode: ProductionBatchMode;
   storageLocation: string;
   movementId: string;
   receivedBy: string;
   receivedAt: string;
+
+  // Optional for older records.
+  classification?: CocoonClassification;
+  silkwormCode?: SilkwormCode;
 }
 
 // Retained for compatibility with older imports.
@@ -45,6 +53,14 @@ export interface ProductionFormInput {
   quantityProducedKg: number;
   productionDate: string;
   notes: string;
+}
+
+function isCocoonClass(value: unknown): value is CocoonClassification {
+  return COCOON_CLASSIFICATIONS.some((option) => option === value);
+}
+
+function isSilkwormCode(value: unknown): value is SilkwormCode {
+  return SILKWORM_CODES.some((option) => option === value);
 }
 
 function formatDate(value: unknown): string {
@@ -87,6 +103,7 @@ function mapProduction(
     typeof data.recordedBy !== "string"
   ) {
     console.warn("Invalid production record:", id);
+
     return null;
   }
 
@@ -118,11 +135,22 @@ function mapProduction(
     movementId: typeof data.movementId === "string" ? data.movementId : "",
     receivedBy: typeof data.receivedBy === "string" ? data.receivedBy : "",
     receivedAt: data.receivedAt ? formatDateTime(data.receivedAt) : "",
+
+    classification:
+      data.product === "Cocoon" && isCocoonClass(data.classification)
+        ? data.classification
+        : undefined,
+
+    silkwormCode:
+      data.product === "Cocoon" && isSilkwormCode(data.silkwormCode)
+        ? data.silkwormCode
+        : undefined,
   };
 }
 
-// Compatibility wrapper.
-// All NEW records will use Pending status.
+// Existing import compatibility.
+// Cocoon attributes for existing batches
+// are resolved by createPendingProduction().
 export async function addProductionRecord(
   input: ProductionFormInput,
 ): Promise<string> {

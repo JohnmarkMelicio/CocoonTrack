@@ -1,13 +1,27 @@
+import * as Crypto from "expo-crypto";
+
+import { deleteApp, initializeApp } from "firebase/app";
+
 import {
-    collection,
-    doc,
-    onSnapshot,
-    runTransaction,
-    serverTimestamp,
-    Timestamp,
-    type DocumentData,
-    type FirestoreError,
-    type Unsubscribe,
+  createUserWithEmailAndPassword,
+  initializeAuth,
+  inMemoryPersistence,
+  sendPasswordResetEmail,
+  signOut,
+} from "firebase/auth";
+
+import {
+  collection,
+  doc,
+  getDoc,
+  onSnapshot,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  type DocumentData,
+  type FirestoreError,
+  type Unsubscribe,
 } from "firebase/firestore";
 
 import { auth, db } from "@/services/firebase/config";
@@ -16,6 +30,8 @@ import { auth, db } from "@/services/firebase/config";
 // PERSONNEL TYPES
 // ==========================================
 
+// Retained for compatibility with existing
+// Staff Management and other imports.
 export type PersonnelRole = "admin" | "staff";
 
 export interface PersonnelProfile {
@@ -37,6 +53,19 @@ export interface CreateStaffInput {
 export interface UpdateStaffInput {
   displayName: string;
   active: boolean;
+}
+
+// NEW: No password or manually entered UID.
+export interface CreateAdminAccountInput {
+  displayName: string;
+  email: string;
+}
+
+export interface CreatedAdminAccount {
+  uid: string;
+  displayName: string;
+  email: string;
+  setupEmailSent: boolean;
 }
 
 // ==========================================
@@ -114,6 +143,7 @@ function mapPersonnelProfile(
 
   return {
     uid,
+
     displayName:
       typeof data.displayName === "string"
         ? data.displayName
@@ -128,17 +158,17 @@ function mapPersonnelProfile(
 }
 
 // ==========================================
-// REAL-TIME STAFF DIRECTORY
+// REAL-TIME PERSONNEL DIRECTORY
 // ==========================================
 
-// Only administrators may list all user profiles.
+// Preserve the existing subscription.
+// Admin Management can filter role === "admin".
 export function subscribeToPersonnel(
   onData: (personnel: PersonnelProfile[]) => void,
   onError: (error: FirestoreError) => void,
 ): Unsubscribe {
   return onSnapshot(
     collection(db, "users"),
-
     (snapshot) => {
       const personnel: PersonnelProfile[] = [];
 
@@ -150,7 +180,6 @@ export function subscribeToPersonnel(
         }
       });
 
-      // Display administrators first, then sort by name.
       personnel.sort((a, b) => {
         if (a.role !== b.role) {
           return a.role === "admin" ? -1 : 1;
@@ -161,17 +190,16 @@ export function subscribeToPersonnel(
 
       onData(personnel);
     },
-
     onError,
   );
 }
 
 // ==========================================
-// CREATE STAFF PROFILE
+// EXISTING STAFF PROFILE FUNCTIONS
 // ==========================================
 
-// An Authentication account must already exist.
-// This function only creates its Firestore profile.
+// Retained so older imports do not break.
+// This creates only a Firestore Staff profile.
 export async function createStaffProfile(
   input: CreateStaffInput,
 ): Promise<void> {
@@ -205,10 +233,7 @@ export async function createStaffProfile(
   });
 }
 
-// ==========================================
-// UPDATE STAFF PROFILE
-// ==========================================
-
+// Retained for existing imports.
 export async function updateStaffProfile(
   uid: string,
   input: UpdateStaffInput,
@@ -243,4 +268,140 @@ export async function updateStaffProfile(
       updatedBy: adminUid,
     });
   });
+}
+
+// ==========================================
+// CREATE ADMINISTRATOR ACCOUNT — FREE
+// ==========================================
+
+// Creates a Firebase Authentication account,
+// saves its Administrator profile,
+// then requests a password-setup email.
+//
+// No Cloud Functions or Firebase UID input.
+// The existing administrator stays signed in.
+export async function createAdminAccount(
+  input: CreateAdminAccountInput,
+): Promise<CreatedAdminAccount> {
+  const callerUid = requireAuthenticatedUser();
+
+  const displayName = validateName(input.displayName);
+
+  const email = validateEmail(input.email);
+
+  // Check the currently signed-in administrator.
+  // Firestore Security Rules must ALSO enforce
+  // administrator-only profile creation.
+  const callerSnapshot = await getDoc(doc(db, "users", callerUid));
+
+  if (
+    !callerSnapshot.exists() ||
+    callerSnapshot.data().role !== "admin" ||
+    callerSnapshot.data().active !== true
+  ) {
+    throw new Error("Only active administrators can create accounts.");
+  }
+
+  // Generate a strong random temporary password.
+  // Never display, log, store, or email this password.
+  const randomBytes = Crypto.getRandomBytes(32);
+
+  const randomHex = Array.from(randomBytes, (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+
+  const temporaryPassword = `${randomHex}Aa1!`;
+
+  // Secondary Firebase app:
+  // Creating the new user must not replace
+  // the currently signed-in administrator.
+  const secondaryApp = initializeApp(
+    auth.app.options,
+    `cocoontrack-admin-${randomHex.slice(0, 24)}`,
+  );
+
+  const secondaryAuth = initializeAuth(secondaryApp, {
+    persistence: inMemoryPersistence,
+  });
+
+  let createdUid = "";
+  let profileSaved = false;
+
+  try {
+    // STEP A: Create Firebase Authentication user.
+    const credential = await createUserWithEmailAndPassword(
+      secondaryAuth,
+      email,
+      temporaryPassword,
+    );
+
+    createdUid = credential.user.uid;
+
+    // STEP B: Create matching Firestore profile.
+    // Use the original PRIMARY administrator
+    // session, not the secondary account.
+    await setDoc(doc(db, "users", createdUid), {
+      displayName,
+      email,
+      role: "admin",
+      active: true,
+
+      createdAt: serverTimestamp(),
+      createdBy: callerUid,
+
+      updatedAt: serverTimestamp(),
+      updatedBy: callerUid,
+    });
+
+    profileSaved = true;
+
+    // STEP C: Request Firebase password-reset email.
+    // The recipient uses it to choose a password.
+    let setupEmailSent = false;
+
+    try {
+      await sendPasswordResetEmail(secondaryAuth, email);
+
+      setupEmailSent = true;
+    } catch (mailError) {
+      console.warn(
+        "Administrator password-setup email request failed:",
+        mailError,
+      );
+    }
+
+    return {
+      uid: createdUid,
+      displayName,
+      email,
+      setupEmailSent,
+    };
+  } catch (error: unknown) {
+    // Auth and Firestore are separate operations.
+    // If the profile write failed, inspect Firebase
+    // before retrying to avoid duplicate accounts.
+    if (createdUid && !profileSaved) {
+      throw new Error(
+        "Firebase Authentication created the login, " +
+          "but the administrator profile was not confirmed. " +
+          "Do not retry with the same email yet. " +
+          `Check Authentication and Firestore for UID ${createdUid}.`,
+      );
+    }
+
+    throw error;
+  } finally {
+    // Clean up the secondary account session only.
+    try {
+      await signOut(secondaryAuth);
+    } catch (cleanupError) {
+      console.warn("Secondary account sign-out failed:", cleanupError);
+    }
+
+    try {
+      await deleteApp(secondaryApp);
+    } catch (cleanupError) {
+      console.warn("Secondary Firebase app cleanup failed:", cleanupError);
+    }
+  }
 }

@@ -18,6 +18,31 @@ import { auth, db } from "@/services/firebase/config";
 
 export type InventoryProduct = "Cocoon" | "Raw Silk";
 
+export const COCOON_CLASSIFICATIONS = ["AA", "A", "B", "C"] as const;
+
+export type CocoonClassification = (typeof COCOON_CLASSIFICATIONS)[number];
+
+export const SILKWORM_CODES = [
+  "SW101",
+  "SW102",
+  "SW103",
+  "SW104",
+  "SW105",
+  "SW106",
+  "SW107",
+  "SW108",
+  "SW109",
+  "SW110",
+  "SW111",
+  "SW112",
+  "SW113",
+  "SW114",
+  "SW115",
+  "SW116",
+] as const;
+
+export type SilkwormCode = (typeof SILKWORM_CODES)[number];
+
 export interface InventoryRecord {
   id: string;
   batchId: string;
@@ -26,6 +51,11 @@ export interface InventoryRecord {
   storageLocation: string;
   lastUpdated: string;
   isDemo: boolean;
+
+  // Optional because existing inventory records
+  // may not contain Cocoon attributes.
+  classification?: CocoonClassification;
+  silkwormCode?: SilkwormCode;
 }
 
 export interface InventoryFormInput {
@@ -33,6 +63,17 @@ export interface InventoryFormInput {
   product: InventoryProduct;
   quantityKg: number;
   storageLocation: string;
+
+  classification?: CocoonClassification;
+  silkwormCode?: SilkwormCode;
+}
+
+function isCocoonClassification(value: unknown): value is CocoonClassification {
+  return COCOON_CLASSIFICATIONS.some((option) => option === value);
+}
+
+function isSilkwormCode(value: unknown): value is SilkwormCode {
+  return SILKWORM_CODES.some((option) => option === value);
 }
 
 // Normalize batch identifiers.
@@ -67,11 +108,37 @@ function validateInput(input: InventoryFormInput) {
     throw new Error("Storage location must contain 1–100 characters.");
   }
 
+  // Require Cocoon classification and Silkworm Code
+  // only when registering Cocoon opening stock.
+  if (input.product === "Cocoon") {
+    if (!isCocoonClassification(input.classification)) {
+      throw new Error("Select a valid Cocoon classification (AA, A, B or C).");
+    }
+
+    if (!isSilkwormCode(input.silkwormCode)) {
+      throw new Error("Select a valid Silkworm Code (SW101–SW116).");
+    }
+  } else if (
+    input.classification !== undefined ||
+    input.silkwormCode !== undefined
+  ) {
+    throw new Error(
+      "Cocoon classification and Silkworm Code do not apply to Raw Silk.",
+    );
+  }
+
   return {
     batchId,
     product: input.product,
     quantityKg: input.quantityKg,
     storageLocation,
+
+    ...(input.product === "Cocoon"
+      ? {
+          classification: input.classification as CocoonClassification,
+          silkwormCode: input.silkwormCode as SilkwormCode,
+        }
+      : {}),
   };
 }
 
@@ -129,6 +196,17 @@ function mapInventoryDocument(
     storageLocation: data.storageLocation,
     lastUpdated: formatDate(data.lastUpdated),
     isDemo: data.isDemo === true,
+
+    // Older inventory records remain readable.
+    classification:
+      data.product === "Cocoon" && isCocoonClassification(data.classification)
+        ? data.classification
+        : undefined,
+
+    silkwormCode:
+      data.product === "Cocoon" && isSilkwormCode(data.silkwormCode)
+        ? data.silkwormCode
+        : undefined,
   };
 }
 
@@ -173,7 +251,8 @@ export function subscribeToInventoryRecord(
   );
 }
 
-// Determine whether the signed-in user can manage inventory.
+// Determine whether the signed-in user can
+// manage inventory.
 export function subscribeToInventoryAdmin(
   uid: string,
   onChange: (allowed: boolean) => void,
@@ -187,12 +266,14 @@ export function subscribeToInventoryAdmin(
     },
     (error) => {
       console.error("Inventory permissions error:", error);
+
       onChange(false);
     },
   );
 }
 
-// Check existing records, including older test records.
+// Check existing records, including
+// older test records.
 async function batchExists(
   batchId: string,
   excludeId?: string,
@@ -204,7 +285,10 @@ async function batchExists(
   return result.docs.some((document) => document.id !== excludeId);
 }
 
+// =====================================
 // ADD INVENTORY
+// =====================================
+
 export async function addInventory(input: InventoryFormInput): Promise<string> {
   const uid = requireUserId();
   const values = validateInput(input);
@@ -225,7 +309,8 @@ export async function addInventory(input: InventoryFormInput): Promise<string> {
       throw new Error("This batch ID already exists.");
     }
 
-    // Reserve the batch ID and create inventory atomically.
+    // Reserve the batch ID and create
+    // inventory atomically.
     transaction.set(keyRef, {
       inventoryId: recordRef.id,
       batchId: values.batchId,
@@ -236,7 +321,18 @@ export async function addInventory(input: InventoryFormInput): Promise<string> {
       product: values.product,
       quantityKg: values.quantityKg,
       storageLocation: values.storageLocation,
-      isDemo: true,
+
+      // Only Cocoon opening stock contains
+      // these two additional attributes.
+      ...(values.product === "Cocoon"
+        ? {
+            classification: values.classification,
+            silkwormCode: values.silkwormCode,
+          }
+        : {}),
+
+      // Preserve the existing opening-stock marker.
+      isDemo: false,
       createdAt: serverTimestamp(),
       createdBy: uid,
       lastUpdated: serverTimestamp(),
@@ -247,8 +343,12 @@ export async function addInventory(input: InventoryFormInput): Promise<string> {
   return recordRef.id;
 }
 
+// =====================================
 // EDIT INVENTORY
-// Product and quantity are intentionally not editable.
+// =====================================
+
+// Product, quantity, classification, and Silkworm Code
+// are intentionally not editable through this method.
 export async function editInventory(
   id: string,
   input: Pick<InventoryFormInput, "batchId" | "storageLocation">,
@@ -256,6 +356,7 @@ export async function editInventory(
   const uid = requireUserId();
 
   const batchId = normalizeBatchId(input.batchId);
+
   const storageLocation = input.storageLocation.trim();
 
   if (!/^[A-Z0-9-]{3,40}$/.test(batchId)) {
@@ -299,7 +400,7 @@ export async function editInventory(
       throw new Error("This batch ID already exists.");
     }
 
-    // Reserve the new batch ID if it is not registered.
+    // Reserve the new batch ID if needed.
     if (!newKey.exists()) {
       transaction.set(newKeyRef, {
         inventoryId: id,

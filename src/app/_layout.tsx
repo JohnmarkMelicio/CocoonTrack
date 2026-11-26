@@ -1,4 +1,3 @@
-
 import { Stack } from "expo-router";
 
 import { ActivityIndicator, View } from "react-native";
@@ -70,6 +69,9 @@ function RootNavigator() {
 
         {/* Staff Management */}
         <Stack.Screen name="staff" />
+
+        {/* Farmer Management */}
+        <Stack.Screen name="farmers" />
       </Stack.Protected>
     </Stack>
   );

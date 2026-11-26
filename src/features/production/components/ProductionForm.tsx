@@ -10,15 +10,18 @@ import {
   View,
 } from "react-native";
 
-import { router } from "expo-router";
-
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { router } from "expo-router";
 
 import { BodyText, Page, Surface } from "@/components/ui/kit";
 
-import type {
-  InventoryProduct,
-  InventoryRecord,
+import {
+  COCOON_CLASSIFICATIONS,
+  SILKWORM_CODES,
+  type CocoonClassification,
+  type InventoryProduct,
+  type InventoryRecord,
+  type SilkwormCode,
 } from "@/features/inventory/inventoryService";
 
 import type {
@@ -27,10 +30,6 @@ import type {
 } from "@/features/production/productionWorkflowService";
 
 import { colors, radius } from "@/theme/tokens";
-
-// ==========================================
-// TYPES
-// ==========================================
 
 interface ProductionSaveResult {
   id: string;
@@ -43,47 +42,32 @@ interface Props {
   onSave: (input: NewProductionInput) => Promise<ProductionSaveResult>;
 }
 
-// ==========================================
-// HELPER
-// ==========================================
-
 function todayPH(): string {
   return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
-// ==========================================
-// PRODUCTION FORM
-// ==========================================
-
 export default function ProductionForm({ inventory, onSave }: Props) {
   const [mode, setMode] = useState<ProductionBatchMode>("existing");
-
   const [selectedId, setSelectedId] = useState("");
-
   const [search, setSearch] = useState("");
-
   const [product, setProduct] = useState<InventoryProduct>("Cocoon");
-
   const [newBatchId, setNewBatchId] = useState("");
-
   const [location, setLocation] = useState("");
 
+  // Cocoon-only attributes for new production batches.
+  const [classification, setClassification] = useState<
+    CocoonClassification | ""
+  >("");
+
+  const [silkwormCode, setSilkwormCode] = useState<SilkwormCode | "">("");
+
   const [date, setDate] = useState(todayPH);
-
   const [quantity, setQuantity] = useState("");
-
   const [notes, setNotes] = useState("");
-
   const [saving, setSaving] = useState(false);
-
   const [error, setError] = useState("");
 
-  // Prevent rapid double-taps.
   const submittingRef = useRef(false);
-
-  // ========================================
-  // SELECTED INVENTORY BATCH
-  // ========================================
 
   const selectedBatch = inventory.find((item) => item.id === selectedId);
 
@@ -96,10 +80,6 @@ export default function ProductionForm({ inventory, onSave }: Props) {
       ),
     );
   }, [inventory, search]);
-
-  // ========================================
-  // VALIDATION
-  // ========================================
 
   function buildInput(): NewProductionInput | null {
     setError("");
@@ -117,6 +97,24 @@ export default function ProductionForm({ inventory, onSave }: Props) {
       inventoryId = selectedBatch.id;
       batchId = selectedBatch.batchId;
       selectedProduct = selectedBatch.product;
+
+      // Existing Cocoon batches must already have
+      // their classification and code verified.
+      if (selectedProduct === "Cocoon") {
+        if (!selectedBatch.classification) {
+          setError(
+            "This Cocoon batch has no verified classification. Verify its source before recording production.",
+          );
+          return null;
+        }
+
+        if (!selectedBatch.silkwormCode) {
+          setError(
+            "This Cocoon batch has no verified Silkworm Code. Verify its source before recording production.",
+          );
+          return null;
+        }
+      }
     } else {
       batchId = newBatchId.trim().toUpperCase();
 
@@ -128,6 +126,18 @@ export default function ProductionForm({ inventory, onSave }: Props) {
       if (location.trim().length === 0 || location.trim().length > 100) {
         setError("Enter a storage location.");
         return null;
+      }
+
+      if (product === "Cocoon") {
+        if (!classification) {
+          setError("Please select a Cocoon classification (AA, A, B, or C).");
+          return null;
+        }
+
+        if (!silkwormCode) {
+          setError("Please select a Silkworm Code (SW101–SW116).");
+          return null;
+        }
       }
     }
 
@@ -159,18 +169,22 @@ export default function ProductionForm({ inventory, onSave }: Props) {
       productionDate: date.trim(),
       quantityProducedKg: amount,
       notes: notes.trim(),
+
+      // New Cocoon batches submit attributes.
+      // Existing batches inherit them in the service.
+      ...(mode === "new" && selectedProduct === "Cocoon"
+        ? {
+            classification: classification as CocoonClassification,
+            silkwormCode: silkwormCode as SilkwormCode,
+          }
+        : {}),
     };
   }
-
-  // ========================================
-  // SAVE EVERYTHING AUTOMATICALLY
-  // ========================================
 
   async function saveProduction() {
     if (submittingRef.current) return;
 
     const input = buildInput();
-
     if (!input) return;
 
     submittingRef.current = true;
@@ -178,7 +192,6 @@ export default function ProductionForm({ inventory, onSave }: Props) {
     setError("");
 
     try {
-      // Save production and automatically receive it.
       const result = await onSave(input);
 
       if (!result.receiptConfirmed) {
@@ -190,13 +203,10 @@ export default function ProductionForm({ inventory, onSave }: Props) {
         );
       }
 
-      // Always open the saved production record.
-      // This avoids entering the same quantity twice.
+      // Open the saved production to avoid re-entry.
       router.replace({
         pathname: "/production/[id]",
-        params: {
-          id: result.id,
-        },
+        params: { id: result.id },
       });
     } catch (caught: unknown) {
       const message =
@@ -213,26 +223,19 @@ export default function ProductionForm({ inventory, onSave }: Props) {
     }
   }
 
-  // ========================================
-  // USER INTERFACE
-  // ========================================
-
   return (
     <Page>
-      {/* Back */}
       <Pressable
         style={styles.back}
         onPress={() => router.back()}
         disabled={saving}
       >
         <Ionicons name="arrow-back" size={20} color={colors.primary} />
-
         <BodyText size={13} weight="semibold" tone={colors.primary}>
           Production
         </BodyText>
       </Pressable>
 
-      {/* Heading */}
       <BodyText size={13} weight="semibold" tone={colors.secondary}>
         CocoonTrack
       </BodyText>
@@ -292,9 +295,9 @@ export default function ProductionForm({ inventory, onSave }: Props) {
           ))}
         </View>
 
-        {/* Existing batch */}
         {mode === "existing" ? (
           <>
+            {/* Existing inventory batch */}
             <BodyText
               size={12}
               weight="semibold"
@@ -325,7 +328,10 @@ export default function ProductionForm({ inventory, onSave }: Props) {
                 <Pressable
                   key={item.id}
                   disabled={saving}
-                  onPress={() => setSelectedId(item.id)}
+                  onPress={() => {
+                    setSelectedId(item.id);
+                    setError("");
+                  }}
                   style={[
                     styles.batchChip,
                     selectedId === item.id && styles.selected,
@@ -366,12 +372,48 @@ export default function ProductionForm({ inventory, onSave }: Props) {
                 >
                   Current stock: {selectedBatch.quantityKg.toFixed(3)} kg
                 </BodyText>
+
+                {selectedBatch.product === "Cocoon" && (
+                  <>
+                    <BodyText
+                      size={12}
+                      tone={colors.secondary}
+                      style={styles.selectionSub}
+                    >
+                      Classification:{" "}
+                      {selectedBatch.classification
+                        ? `Class ${selectedBatch.classification}`
+                        : "Not recorded"}
+                    </BodyText>
+
+                    <BodyText
+                      size={12}
+                      tone={colors.secondary}
+                      style={styles.selectionSub}
+                    >
+                      Silkworm Code:{" "}
+                      {selectedBatch.silkwormCode ?? "Not recorded"}
+                    </BodyText>
+
+                    {(!selectedBatch.classification ||
+                      !selectedBatch.silkwormCode) && (
+                      <BodyText
+                        size={11}
+                        tone={colors.danger}
+                        style={styles.selectionSub}
+                      >
+                        Verify these attributes before recording new Cocoon
+                        production into this batch.
+                      </BodyText>
+                    )}
+                  </>
+                )}
               </View>
             )}
           </>
         ) : (
           <>
-            {/* Product */}
+            {/* New batch product */}
             <BodyText
               size={12}
               weight="semibold"
@@ -386,7 +428,12 @@ export default function ProductionForm({ inventory, onSave }: Props) {
                 <Pressable
                   key={option}
                   disabled={saving}
-                  onPress={() => setProduct(option)}
+                  onPress={() => {
+                    setProduct(option);
+                    setClassification("");
+                    setSilkwormCode("");
+                    setError("");
+                  }}
                   style={[styles.option, product === option && styles.selected]}
                 >
                   <BodyText
@@ -401,6 +448,85 @@ export default function ProductionForm({ inventory, onSave }: Props) {
                 </Pressable>
               ))}
             </View>
+
+            {/* Cocoon-only attributes */}
+            {product === "Cocoon" && (
+              <>
+                <BodyText
+                  size={12}
+                  weight="semibold"
+                  tone={colors.text}
+                  style={styles.label}
+                >
+                  Cocoon classification *
+                </BodyText>
+
+                <View style={styles.classOptions}>
+                  {COCOON_CLASSIFICATIONS.map((option) => {
+                    const selected = classification === option;
+
+                    return (
+                      <Pressable
+                        key={option}
+                        disabled={saving}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        onPress={() => setClassification(option)}
+                        style={[styles.classChip, selected && styles.selected]}
+                      >
+                        <BodyText
+                          size={12}
+                          weight="semibold"
+                          tone={selected ? colors.surface : colors.secondary}
+                        >
+                          Class {option}
+                        </BodyText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <BodyText
+                  size={12}
+                  weight="semibold"
+                  tone={colors.text}
+                  style={styles.label}
+                >
+                  Silkworm Code *
+                </BodyText>
+
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                  style={styles.batchScroll}
+                  contentContainerStyle={styles.batchOptions}
+                >
+                  {SILKWORM_CODES.map((option) => {
+                    const selected = silkwormCode === option;
+
+                    return (
+                      <Pressable
+                        key={option}
+                        disabled={saving}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        onPress={() => setSilkwormCode(option)}
+                        style={[styles.codeChip, selected && styles.selected]}
+                      >
+                        <BodyText
+                          size={12}
+                          weight="semibold"
+                          tone={selected ? colors.surface : colors.secondary}
+                        >
+                          {option}
+                        </BodyText>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </>
+            )}
 
             {/* New batch ID */}
             <BodyText
@@ -508,7 +634,7 @@ export default function ProductionForm({ inventory, onSave }: Props) {
         />
       </Surface>
 
-      {/* Automatic update information */}
+      {/* Existing automatic receipt information */}
       <View style={styles.information}>
         <Ionicons
           name="information-circle-outline"
@@ -527,25 +653,21 @@ export default function ProductionForm({ inventory, onSave }: Props) {
         </BodyText>
       </View>
 
-      {/* Error */}
       {error !== "" && (
         <BodyText size={12} tone={colors.danger} style={styles.error}>
           {error}
         </BodyText>
       )}
 
-      {/* SINGLE SAVE BUTTON */}
+      {/* Single save button */}
       <Pressable
         disabled={saving}
-        onPress={() => {
-          void saveProduction();
-        }}
+        onPress={() => void saveProduction()}
         style={[styles.saveButton, saving && styles.disabled]}
       >
         {saving ? (
           <>
             <ActivityIndicator color={colors.surface} />
-
             <BodyText size={13} weight="semibold" tone={colors.surface}>
               Saving production...
             </BodyText>
@@ -568,10 +690,6 @@ export default function ProductionForm({ inventory, onSave }: Props) {
   );
 }
 
-// ==========================================
-// STYLES
-// ==========================================
-
 const styles = StyleSheet.create({
   back: {
     flexDirection: "row",
@@ -579,34 +697,27 @@ const styles = StyleSheet.create({
     gap: 9,
     marginBottom: 25,
   },
-
   title: {
     marginTop: 5,
   },
-
   subtitle: {
     marginTop: 7,
     marginBottom: 24,
   },
-
   form: {
     padding: 18,
   },
-
   heading: {
     marginBottom: 20,
   },
-
   label: {
     marginBottom: 9,
   },
-
   options: {
     flexDirection: "row",
     gap: 9,
     marginBottom: 21,
   },
-
   option: {
     flex: 1,
     minHeight: 48,
@@ -618,12 +729,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     paddingHorizontal: 7,
   },
-
   selected: {
     backgroundColor: colors.primary,
     borderColor: colors.primary,
   },
-
   input: {
     height: 50,
     borderWidth: 1,
@@ -635,17 +744,14 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: colors.text,
   },
-
   batchScroll: {
     marginTop: 3,
     marginBottom: 20,
   },
-
   batchOptions: {
     gap: 9,
     paddingRight: 8,
   },
-
   batchChip: {
     minWidth: 113,
     minHeight: 56,
@@ -656,23 +762,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     gap: 4,
   },
-
   selectionInfo: {
     backgroundColor: colors.primarySoft,
     padding: 14,
     borderRadius: radius.small,
     marginBottom: 20,
   },
-
   selectionSub: {
     marginTop: 6,
   },
-
   notes: {
     height: 95,
     paddingTop: 13,
   },
-
   information: {
     flexDirection: "row",
     alignItems: "flex-start",
@@ -682,16 +784,13 @@ const styles = StyleSheet.create({
     borderRadius: radius.small,
     backgroundColor: colors.primarySoft,
   },
-
   informationText: {
     flex: 1,
     lineHeight: 19,
   },
-
   error: {
     marginTop: 15,
   },
-
   saveButton: {
     minHeight: 54,
     borderRadius: radius.small,
@@ -703,8 +802,32 @@ const styles = StyleSheet.create({
     marginTop: 19,
     marginBottom: 12,
   },
-
   disabled: {
     opacity: 0.6,
+  },
+  classOptions: {
+    flexDirection: "row",
+    gap: 7,
+    marginBottom: 20,
+  },
+  classChip: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: radius.small,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  codeChip: {
+    borderRadius: radius.small,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    paddingHorizontal: 13,
+    minHeight: 42,
+    alignItems: "center",
+    justifyContent: "center",
   },
 });

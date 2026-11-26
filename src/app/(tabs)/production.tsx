@@ -238,17 +238,6 @@ export default function ProductionScreen() {
             </BodyText>
           </Pressable>
         )}
-
-        <Pressable
-          style={[styles.action, styles.outlineAction]}
-          onPress={() => router.push("/reports")}
-        >
-          <Ionicons name="bar-chart-outline" size={18} color={colors.primary} />
-
-          <BodyText size={12} weight="bold" tone={colors.primary}>
-            View reports
-          </BodyText>
-        </Pressable>
       </View>
 
       {/* Search */}
