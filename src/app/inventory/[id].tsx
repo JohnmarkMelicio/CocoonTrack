@@ -6,7 +6,14 @@ import { router, useLocalSearchParams } from "expo-router";
 
 import Ionicons from "@expo/vector-icons/Ionicons";
 
-import { collection, doc, onSnapshot, query, where } from "firebase/firestore";
+import {
+  collection,
+  doc,
+  onSnapshot,
+  query,
+  Timestamp,
+  where,
+} from "firebase/firestore";
 
 import {
   ActionButton,
@@ -20,6 +27,7 @@ import {
 import { useAuth } from "@/features/auth/AuthProvider";
 
 import {
+  inventoryOriginLabel,
   subscribeToInventoryAdmin,
   subscribeToInventoryRecord,
   type InventoryRecord,
@@ -45,6 +53,34 @@ interface FarmerPurchaseDetails {
   farmerName: string;
   farmerId: string;
   purchaseDate: string;
+}
+
+// Read-only audit entries from stockMovements. No stock balances are calculated here.
+interface LinkedMovement {
+  id: string;
+  direction: "IN" | "OUT";
+  source: "production" | "farmer_purchase" | "general";
+  productionId: string;
+  quantityKg: number;
+  previousQuantityKg: number;
+  reason: string;
+  createdAtText: string;
+  createdAtMs: number;
+}
+
+// Keep the record origin separate from the movement type.
+// The names here are viewer-facing; Firestore source values remain unchanged.
+function movementRecordSource(movement: LinkedMovement): string {
+  if (movement.source === "production") return "From Production";
+  if (movement.source === "farmer_purchase") return "From Farmer Purchase";
+  return "From Stock Movements";
+}
+
+function movementSourceName(movement: LinkedMovement): string {
+  const source = movementRecordSource(movement);
+  if (movement.source === "production") return `${source} · Automatic Stock-In`;
+  if (movement.source === "farmer_purchase") return `${source} · Stock-In`;
+  return `${source} · ${movement.direction === "IN" ? "Stock-In" : "Stock-Out"}`;
 }
 
 // ==========================================
@@ -99,6 +135,7 @@ export default function InventoryDetailsScreen() {
   const [purchaseDetails, setPurchaseDetails] =
     useState<FarmerPurchaseDetails | null>(null);
 
+  const [linkedMovements, setLinkedMovements] = useState<LinkedMovement[]>([]);
   const [movementLoading, setMovementLoading] = useState(false);
   const [purchaseLoading, setPurchaseLoading] = useState(false);
 
@@ -155,18 +192,17 @@ export default function InventoryDetailsScreen() {
   }, [user?.uid]);
 
   // ==========================================
-  // FIND LINKED FARMER PURCHASE MOVEMENT
+  // READ LINKED STOCK MOVEMENTS FOR THIS INVENTORY BATCH
   // ==========================================
 
-  // Find the original farmer-purchase Stock-In.
-  // Ordinary Cocoon Stock-In is not treated
-  // as a farmer purchase.
-
+  // The same subscription is used to find Farmer Purchase provenance.
+  // Do not treat subsequent Stock-Outs as a change to the original source.
   useEffect(() => {
+    setLinkedMovements([]);
     setPurchaseMovement(null);
     setMovementError("");
 
-    if (!id || item?.product !== "Cocoon") {
+    if (!id) {
       setMovementLoading(false);
       return;
     }
@@ -178,17 +214,58 @@ export default function InventoryDetailsScreen() {
       where("inventoryId", "==", id),
     );
 
-    const unsubscribe = onSnapshot(
+    return onSnapshot(
       movementsQuery,
       (snapshot) => {
         let original: FarmerPurchaseMovement | null = null;
+        const history: LinkedMovement[] = [];
 
         snapshot.forEach((movement) => {
-          if (original) return;
-
           const data = movement.data();
 
           if (
+            data.inventoryId === id &&
+            (data.direction === "IN" || data.direction === "OUT") &&
+            typeof data.quantityKg === "number" &&
+            Number.isFinite(data.quantityKg) &&
+            typeof data.previousQuantityKg === "number" &&
+            Number.isFinite(data.previousQuantityKg)
+          ) {
+            const createdAt =
+              data.createdAt instanceof Timestamp
+                ? data.createdAt.toDate()
+                : null;
+
+            history.push({
+              id: movement.id,
+              direction: data.direction,
+              source:
+                data.source === "production"
+                  ? "production"
+                  : data.source === "farmer_purchase"
+                    ? "farmer_purchase"
+                    : "general",
+              productionId:
+                typeof data.productionId === "string" ? data.productionId : "",
+              quantityKg: data.quantityKg,
+              previousQuantityKg: data.previousQuantityKg,
+              reason: typeof data.reason === "string" ? data.reason : "",
+              createdAtMs: createdAt?.getTime() ?? 0,
+              createdAtText: createdAt
+                ? createdAt.toLocaleString("en-PH", {
+                    timeZone: "Asia/Manila",
+                    year: "numeric",
+                    month: "short",
+                    day: "numeric",
+                    hour: "numeric",
+                    minute: "2-digit",
+                  })
+                : "Date not recorded",
+            });
+          }
+
+          if (
+            !original &&
             data.source === "farmer_purchase" &&
             data.product === "Cocoon" &&
             data.direction === "IN" &&
@@ -210,21 +287,30 @@ export default function InventoryDetailsScreen() {
           }
         });
 
+        // Most recently recorded movement first; older records follow it.
+        // Sorting uses actual Firestore timestamps, not formatted date strings.
+        history.sort(
+          (a, b) => b.createdAtMs - a.createdAtMs || b.id.localeCompare(a.id),
+        );
+        setLinkedMovements(history);
         setPurchaseMovement(original);
         setMovementError("");
         setMovementLoading(false);
       },
       (firebaseError) => {
-        console.error("Purchase movement lookup error:", firebaseError);
-
-        setMovementError("Unable to load the source of this inventory batch.");
-
+        console.error(
+          "Inventory movement history lookup error:",
+          firebaseError,
+        );
+        setLinkedMovements([]);
+        setPurchaseMovement(null);
+        setMovementError(
+          "Unable to load linked stock movements for this batch.",
+        );
         setMovementLoading(false);
       },
     );
-
-    return () => unsubscribe();
-  }, [id, item?.product]);
+  }, [id]);
 
   // ==========================================
   // READ LINKED FARMER PURCHASE RECORD - NEW
@@ -369,6 +455,48 @@ export default function InventoryDetailsScreen() {
       </Page>
     );
   }
+
+  // ==========================================
+  // TRACEABLE SOURCE (without editing stored inventory)
+  // ==========================================
+
+  // A new batch normally has a starting IN movement from balance 0.
+  // Opening Stock does not produce an automatic Stock-In; older data
+  // may also lack source records, so label that case as unverified.
+  const firstMovement =
+    linkedMovements.length > 0
+      ? linkedMovements[linkedMovements.length - 1]
+      : null;
+  const originIsVerified =
+    firstMovement?.direction === "IN" && firstMovement.previousQuantityKg === 0;
+  const originalSource = item.originalSource
+    ? inventoryOriginLabel(item.originalSource)
+    : movementLoading
+      ? "Checking linked movements..."
+      : movementError
+        ? "Could not verify source"
+        : originIsVerified && firstMovement
+          ? movementRecordSource(firstMovement)
+          : linkedMovements.length === 0
+            ? "From Inventory (unverified)"
+            : "Original source not verified";
+
+  // Not every record has a separate Stock-In. Opening Stock is registered
+  // directly in Inventory, while Production creates a linked Stock-In.
+  const stockInMethod =
+    item.originalSource === "inventory"
+      ? "Opening Stock (direct registration)"
+      : movementLoading
+        ? "Checking..."
+        : movementError
+          ? "Unavailable"
+          : originIsVerified && firstMovement
+            ? firstMovement.source === "production"
+              ? "Automatic"
+              : firstMovement.source === "farmer_purchase"
+                ? "Linked Farmer Purchase"
+                : "General Stock-In"
+            : "No verified initial Stock-In";
 
   // ==========================================
   // MAIN SCREEN
@@ -536,7 +664,7 @@ export default function InventoryDetailsScreen() {
           </View>
 
           <Surface style={styles.details}>
-            <InfoRow label="Source" value="Farmer Purchase" />
+            <InfoRow label="Record source" value="From Farmer Purchase" />
 
             <InfoRow
               label="Farmer name"
@@ -591,6 +719,126 @@ export default function InventoryDetailsScreen() {
             </Surface>
           )}
         </>
+      )}
+
+      {/* Origin and complete movement trail: read-only and cross-linked. */}
+      <View style={styles.traceHeading}>
+        <SectionHeading
+          title="Stock source and history"
+          caption="Newest movements first; Stock-In is not an additional production"
+        />
+      </View>
+
+      <Surface style={styles.details}>
+        <InfoRow label="Record source" value={originalSource} />
+        <InfoRow label="Stock-In method" value={stockInMethod} />
+        <InfoRow
+          label="Recorded movements"
+          value={
+            movementLoading
+              ? "Loading..."
+              : movementError
+                ? "Unavailable"
+                : String(linkedMovements.length)
+          }
+        />
+        {!movementLoading &&
+          !movementError &&
+          !item.originalSource &&
+          !originIsVerified && (
+            <BodyText size={11} tone={colors.muted} style={styles.traceNote}>
+              No verified initial Stock-In is linked to this batch. This can be
+              normal for Opening Stock registered directly in Inventory, or for
+              older records. The original source is not proven by history alone.
+            </BodyText>
+          )}
+      </Surface>
+
+      {!movementLoading && !movementError && linkedMovements.length === 0 && (
+        <Surface style={styles.lookupCard}>
+          <BodyText size={12} tone={colors.muted}>
+            No Stock-In or Stock-Out movements are linked to this batch yet.
+            Registering Opening Stock does not automatically create a Stock-In.
+          </BodyText>
+        </Surface>
+      )}
+
+      {!movementLoading && !movementError && linkedMovements.length > 0 && (
+        <BodyText
+          size={12}
+          weight="semibold"
+          tone={colors.secondary}
+          style={styles.historyOrder}
+        >
+          Movement history · Newest first
+        </BodyText>
+      )}
+
+      {!movementLoading &&
+        !movementError &&
+        linkedMovements.slice(0, 25).map((entry) => (
+          <Surface key={entry.id} style={styles.traceCard}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() =>
+                router.push({
+                  pathname: "/movements/[id]",
+                  params: { id: entry.id },
+                })
+              }
+            >
+              <View style={styles.traceTop}>
+                <BodyText
+                  size={13}
+                  weight="semibold"
+                  tone={colors.primary}
+                  style={styles.traceTitle}
+                >
+                  {movementSourceName(entry)}
+                </BodyText>
+                <Ionicons
+                  name="chevron-forward-outline"
+                  size={18}
+                  color={colors.secondary}
+                />
+              </View>
+              <BodyText size={12} tone={colors.text}>
+                {entry.direction === "IN" ? "+" : "−"}
+                {entry.quantityKg.toFixed(3)} kg
+                {" · "}
+                {entry.createdAtText}
+              </BodyText>
+              <BodyText size={11} tone={colors.muted} style={styles.traceNote}>
+                {entry.reason || "View linked movement details"}
+              </BodyText>
+            </Pressable>
+            {entry.source === "production" && entry.productionId !== "" && (
+              <Pressable
+                accessibilityRole="button"
+                style={styles.productionLink}
+                onPress={() =>
+                  router.push({
+                    pathname: "/production/[id]",
+                    params: { id: entry.productionId },
+                  })
+                }
+              >
+                <Ionicons
+                  name="layers-outline"
+                  size={16}
+                  color={colors.primary}
+                />
+                <BodyText size={12} weight="semibold" tone={colors.primary}>
+                  View linked production
+                </BodyText>
+              </Pressable>
+            )}
+          </Surface>
+        ))}
+      {linkedMovements.length > 25 && !movementLoading && !movementError && (
+        <BodyText size={11} tone={colors.muted} style={styles.traceNote}>
+          Showing the 25 most recent movements out of {linkedMovements.length}.
+        </BodyText>
       )}
 
       {/* Administrator edit action */}
@@ -742,6 +990,42 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingVertical: 90,
     gap: 12,
+  },
+
+  traceHeading: {
+    marginTop: 24,
+  },
+  traceCard: {
+    padding: 15,
+    marginTop: 10,
+  },
+  traceTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 7,
+    gap: 8,
+  },
+  traceTitle: {
+    flex: 1,
+  },
+  traceNote: {
+    marginTop: 9,
+    marginBottom: 9,
+    lineHeight: 18,
+  },
+  productionLink: {
+    marginTop: 9,
+    borderTopWidth: 1,
+    borderTopColor: colors.faint,
+    paddingTop: 12,
+    flexDirection: "row",
+    gap: 8,
+    alignItems: "center",
+  },
+  historyOrder: {
+    marginTop: 16,
+    marginBottom: 8,
   },
 
   // Farmer purchase additions.

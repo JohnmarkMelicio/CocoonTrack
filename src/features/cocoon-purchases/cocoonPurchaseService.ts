@@ -260,6 +260,7 @@ export async function recordCocoonPurchase(
         product: "Cocoon",
         quantityKg: line.quantityKg,
         storageLocation: line.storageLocation,
+        originalSource: "farmer_purchase",
         classification: line.classification,
         silkwormCode: line.silkwormCode,
         isDemo: false,

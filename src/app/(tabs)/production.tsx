@@ -114,6 +114,10 @@ export default function ProductionScreen() {
   return (
     <Page>
       <View style={styles.header}>
+        {/* Decorative accent: does not affect production data. */}
+        <View pointerEvents="none" style={styles.headerDecoration}>
+          <Ionicons name="leaf-outline" size={69} color="#DFEADD" />
+        </View>
         <View style={{ flex: 1 }}>
           <BodyText size={13} weight="semibold" tone={colors.secondary}>
             CocoonTrack
@@ -143,13 +147,28 @@ export default function ProductionScreen() {
       </View>
 
       <View style={styles.overview}>
-        <SectionHeading
-          title="Production overview"
-          caption="Total recorded production"
-        />
+        <View style={styles.overviewHeading}>
+          <View style={styles.overviewHeadingText}>
+            <SectionHeading
+              title="Production overview"
+              caption="Total recorded production"
+            />
+          </View>
+          <View style={styles.overviewPill}>
+            <Ionicons
+              name="analytics-outline"
+              size={13}
+              color={colors.secondary}
+            />
+            <BodyText size={9} weight="bold" tone={colors.secondary}>
+              ALL TIME
+            </BodyText>
+          </View>
+        </View>
 
         <View style={styles.statsRow}>
           <Surface style={styles.statCard}>
+            <View pointerEvents="none" style={styles.statAccent} />
             <View style={styles.statIcon}>
               <Ionicons
                 name="leaf-outline"
@@ -177,7 +196,8 @@ export default function ProductionScreen() {
           </Surface>
 
           <Surface style={styles.statCard}>
-            <View style={styles.statIcon}>
+            <View pointerEvents="none" style={styles.statAccent} />
+            <View style={[styles.statIcon, styles.silkStatIcon]}>
               <Ionicons
                 name="layers-outline"
                 size={19}
@@ -206,7 +226,7 @@ export default function ProductionScreen() {
       </View>
 
       <View style={styles.listHeader}>
-        <View style={{ flex: 1 }}>
+        <View style={styles.listHeading}>
           <SectionHeading
             title="Production records"
             caption="Recorded production activities"
@@ -240,37 +260,48 @@ export default function ProductionScreen() {
         )}
       </View>
 
-      {/* Search */}
-      <View style={styles.searchBox}>
-        <Ionicons name="search-outline" size={18} color={colors.muted} />
+      {/* Existing search and product filters, grouped visually. */}
+      <View style={styles.filterPanel}>
+        {/* Search */}
+        <View style={styles.searchBox}>
+          <Ionicons name="search-outline" size={18} color={colors.muted} />
 
-        <TextInput
-          style={styles.searchInput}
-          value={search}
-          onChangeText={setSearch}
-          placeholder="Search batch, product, or status"
-          placeholderTextColor="#9BA79D"
-          autoCorrect={false}
-        />
-      </View>
+          <TextInput
+            style={styles.searchInput}
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search batch, product, or status"
+            placeholderTextColor="#9BA79D"
+            autoCorrect={false}
+          />
+        </View>
 
-      {/* Product filters */}
-      <View style={styles.filters}>
-        {(["All", "Cocoon", "Raw Silk"] as const).map((option) => (
-          <Pressable
-            key={option}
-            onPress={() => setFilter(option)}
-            style={[styles.filter, filter === option && styles.activeFilter]}
-          >
-            <BodyText
-              size={12}
-              weight="semibold"
-              tone={filter === option ? colors.surface : colors.secondary}
+        {/* Product filters */}
+        <BodyText
+          size={11}
+          weight="semibold"
+          tone={colors.secondary}
+          style={styles.productFilterLabel}
+        >
+          Product
+        </BodyText>
+        <View style={styles.filters}>
+          {(["All", "Cocoon", "Raw Silk"] as const).map((option) => (
+            <Pressable
+              key={option}
+              onPress={() => setFilter(option)}
+              style={[styles.filter, filter === option && styles.activeFilter]}
             >
-              {option}
-            </BodyText>
-          </Pressable>
-        ))}
+              <BodyText
+                size={12}
+                weight="semibold"
+                tone={filter === option ? colors.surface : colors.secondary}
+              >
+                {option}
+              </BodyText>
+            </Pressable>
+          ))}
+        </View>
       </View>
 
       {loading && (
@@ -302,9 +333,10 @@ export default function ProductionScreen() {
                   params: { id: item.id },
                 })
               }
-              style={({ pressed }) => [pressed && { opacity: 0.75 }]}
+              style={({ pressed }) => [pressed && styles.pressedCard]}
             >
               <Surface style={styles.recordCard}>
+                <View pointerEvents="none" style={styles.recordAccent} />
                 <View style={styles.cardTop}>
                   <View style={styles.batchIcon}>
                     <Ionicons
@@ -340,6 +372,25 @@ export default function ProductionScreen() {
                   />
                 </View>
 
+                {/* Every production record originates in Production. */}
+                <View style={styles.sourceRow}>
+                  <Ionicons
+                    name="git-branch-outline"
+                    size={15}
+                    color={colors.secondary}
+                  />
+                  <BodyText size={11} tone={colors.muted}>
+                    Record Source:{" "}
+                    <BodyText
+                      size={11}
+                      weight="semibold"
+                      tone={colors.secondary}
+                    >
+                      From Production
+                    </BodyText>
+                  </BodyText>
+                </View>
+
                 <View style={styles.divider} />
 
                 <BodyText size={11} tone={colors.muted}>
@@ -371,7 +422,16 @@ export default function ProductionScreen() {
                   </BodyText>
                 </View>
 
-                <View style={styles.statusRow}>
+                <View
+                  style={[
+                    styles.statusRow,
+                    item.status === "received"
+                      ? styles.receivedStatus
+                      : item.status === "pending"
+                        ? styles.pendingStatus
+                        : styles.legacyStatus,
+                  ]}
+                >
                   <Ionicons
                     name={
                       item.status === "received"
@@ -430,84 +490,174 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    position: "relative",
+    overflow: "hidden",
+    paddingVertical: 7,
+    minHeight: 98,
+  },
+  headerDecoration: {
+    position: "absolute",
+    top: 2,
+    right: 49,
+    opacity: 0.48,
+    transform: [{ rotate: "-22deg" }],
   },
   title: {
     marginTop: 4,
+    letterSpacing: -0.8,
   },
   subtitle: {
     marginTop: 6,
+    lineHeight: 19,
   },
   headerIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: 15,
-    backgroundColor: colors.primarySoft,
+    width: 48,
+    height: 48,
+    borderRadius: 17,
+    backgroundColor: "#E4EFE2",
+    borderWidth: 1,
+    borderColor: "#CDDDCB",
     alignItems: "center",
     justifyContent: "center",
     marginLeft: 10,
+    shadowColor: colors.primary,
+    shadowOpacity: 0.08,
+    shadowOffset: { width: 0, height: 3 },
+    shadowRadius: 8,
+    elevation: 2,
   },
   overview: {
-    marginTop: 30,
+    marginTop: 19,
+    padding: 14,
+    paddingBottom: 13,
+    backgroundColor: "#EDF4E9",
+    borderWidth: 1,
+    borderColor: "#DCE8D6",
+    borderRadius: 22,
+  },
+  overviewHeading: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: 4,
+  },
+  overviewHeadingText: {
+    flex: 1,
+  },
+  overviewPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    marginTop: 3,
+    backgroundColor: "#F8FBF6",
+    borderWidth: 1,
+    borderColor: "#C6D9C5",
+    borderRadius: 9,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
   },
   statsRow: {
     flexDirection: "row",
-    gap: 10,
-    marginBottom: 27,
+    gap: 9,
+    marginBottom: 0,
   },
   statCard: {
     flex: 1,
-    padding: 15,
+    minWidth: 0,
+    padding: 13,
+    overflow: "hidden",
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: "#DDE7DB",
+    borderRadius: 17,
+    shadowColor: "#274C31",
+    shadowOpacity: 0.045,
+    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 8,
+    elevation: 1,
+  },
+  statAccent: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 3,
+    backgroundColor: "#91AB87",
   },
   statIcon: {
-    width: 35,
-    height: 35,
-    borderRadius: 11,
-    backgroundColor: colors.primarySoft,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: "#E5F0E0",
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 12,
+    marginBottom: 11,
+  },
+  silkStatIcon: {
+    backgroundColor: "#E5EEE9",
   },
   statValue: {
-    marginVertical: 8,
+    marginVertical: 6,
+    letterSpacing: -0.6,
   },
   listHeader: {
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 8,
     justifyContent: "space-between",
+    marginTop: 22,
+  },
+  listHeading: {
+    flex: 1,
+    marginRight: 8,
   },
   actions: {
     flexDirection: "row",
     gap: 9,
-    marginBottom: 15,
+    marginBottom: 13,
   },
   action: {
     flex: 1,
-    minHeight: 48,
-    borderRadius: radius.small,
+    minHeight: 50,
+    borderRadius: 13,
     flexDirection: "row",
-    gap: 7,
+    gap: 8,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 6,
   },
   primaryAction: {
     backgroundColor: colors.primary,
+    shadowColor: colors.primary,
+    shadowOpacity: 0.13,
+    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 9,
+    elevation: 3,
   },
   outlineAction: {
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
   },
-  searchBox: {
-    height: 51,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.small,
+  filterPanel: {
+    paddingHorizontal: 12,
+    paddingTop: 12,
+    paddingBottom: 0,
+    marginBottom: 15,
     backgroundColor: colors.surface,
+    borderColor: "#E0E8DE",
+    borderWidth: 1,
+    borderRadius: 18,
+  },
+  searchBox: {
+    height: 48,
+    borderWidth: 1,
+    borderColor: "#DCE6DC",
+    borderRadius: 12,
+    backgroundColor: "#F9FBF9",
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     gap: 9,
   },
   searchInput: {
@@ -516,29 +666,61 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: colors.text,
   },
+  productFilterLabel: {
+    marginTop: 12,
+    marginBottom: 0,
+  },
   filters: {
     flexDirection: "row",
     gap: 8,
-    marginTop: 12,
-    marginBottom: 18,
+    marginTop: 8,
+    marginBottom: 12,
   },
   filter: {
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 9,
     borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    borderRadius: 10,
+    borderColor: "#DBE6DA",
+    backgroundColor: "#F9FBF8",
+    borderRadius: 11,
   },
   activeFilter: {
     backgroundColor: colors.primary,
     borderColor: colors.primary,
+    shadowColor: colors.primary,
+    shadowOpacity: 0.1,
+    shadowRadius: 5,
+    elevation: 1,
   },
   records: {
     gap: 12,
   },
+  pressedCard: {
+    opacity: 0.8,
+  },
   recordCard: {
-    padding: 17,
+    position: "relative",
+    overflow: "hidden",
+    padding: 16,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: "#DEE7DE",
+    borderRadius: 17,
+    shadowColor: colors.primary,
+    shadowOpacity: 0.06,
+    shadowOffset: { width: 0, height: 3 },
+    shadowRadius: 9,
+    elevation: 2,
+  },
+  recordAccent: {
+    position: "absolute",
+    top: 15,
+    bottom: 15,
+    left: 0,
+    width: 3,
+    borderTopRightRadius: 3,
+    borderBottomRightRadius: 3,
+    backgroundColor: "#86A787",
   },
   cardTop: {
     flexDirection: "row",
@@ -549,32 +731,58 @@ const styles = StyleSheet.create({
     width: 43,
     height: 43,
     borderRadius: 12,
-    backgroundColor: colors.primarySoft,
+    backgroundColor: "#EAF2E5",
     alignItems: "center",
     justifyContent: "center",
   },
   batchInfo: {
     flex: 1,
+    minWidth: 0,
+  },
+  sourceRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    marginTop: 13,
+    paddingTop: 9,
   },
   divider: {
     height: 1,
-    backgroundColor: colors.border,
-    marginVertical: 15,
+    backgroundColor: "#E9EFE8",
+    marginVertical: 13,
   },
   quantity: {
     marginTop: 6,
+    letterSpacing: -0.5,
   },
   dateRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 7,
-    marginTop: 16,
+    marginTop: 15,
   },
   statusRow: {
     flexDirection: "row",
     alignItems: "center",
+    alignSelf: "flex-start",
     gap: 7,
-    marginTop: 13,
+    marginTop: 12,
+    paddingVertical: 6,
+    paddingHorizontal: 9,
+    borderRadius: 9,
+    borderWidth: 1,
+  },
+  receivedStatus: {
+    backgroundColor: "#EFF7ED",
+    borderColor: "#D9E8D6",
+  },
+  pendingStatus: {
+    backgroundColor: "#FFF5E7",
+    borderColor: "#F2DFBF",
+  },
+  legacyStatus: {
+    backgroundColor: "#F2F5F0",
+    borderColor: "#E1E8DE",
   },
   notes: {
     marginTop: 14,
@@ -583,7 +791,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primarySoft,
   },
   recordedAt: {
-    marginTop: 15,
+    marginTop: 14,
+    lineHeight: 16,
   },
   state: {
     padding: 28,

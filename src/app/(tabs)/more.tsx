@@ -251,7 +251,13 @@ export default function MoreScreen() {
         </View>
 
         <View style={styles.headerIcon}>
-          <Ionicons name="settings-outline" size={23} color={colors.primary} />
+          <View style={styles.headerIconInner}>
+            <Ionicons
+              name="settings-outline"
+              size={23}
+              color={colors.primary}
+            />
+          </View>
         </View>
       </View>
 
@@ -260,6 +266,15 @@ export default function MoreScreen() {
       ===================================== */}
 
       <Surface style={styles.profileCard}>
+        {/* Decoration is visual-only and never receives touches. */}
+        <View style={styles.profileGlow} pointerEvents="none" />
+        <View style={styles.profileGlowSmall} pointerEvents="none" />
+        <View style={styles.profileEyebrow}>
+          <Ionicons name="shield-checkmark-outline" size={15} color="#D7EBD7" />
+          <BodyText size={11} weight="semibold" tone="#D7EBD7">
+            MY ACCOUNT
+          </BodyText>
+        </View>
         <View style={styles.profileRow}>
           <View style={styles.profileAvatar}>
             <Ionicons name="person-outline" size={27} color={colors.surface} />
@@ -267,12 +282,12 @@ export default function MoreScreen() {
 
           <View style={styles.profileInfo}>
             {/* NAME FROM FIRESTORE */}
-            <BodyText size={16} weight="bold" tone={colors.primary}>
+            <BodyText size={17} weight="bold" tone={colors.surface}>
               {displayName}
             </BodyText>
 
             {/* EMAIL FROM FIREBASE AUTH */}
-            <BodyText size={12} tone={colors.muted} style={styles.profileEmail}>
+            <BodyText size={12} tone="#D3E3D6" style={styles.profileEmail}>
               {accountEmail}
             </BodyText>
 
@@ -280,7 +295,7 @@ export default function MoreScreen() {
             {profile && (
               <View style={styles.badgesRow}>
                 <View style={styles.rolePill}>
-                  <BodyText size={11} weight="semibold" tone={colors.secondary}>
+                  <BodyText size={11} weight="semibold" tone="#EBF4E9">
                     {roleLabel}
                   </BodyText>
                 </View>
@@ -294,7 +309,7 @@ export default function MoreScreen() {
                   <BodyText
                     size={11}
                     weight="semibold"
-                    tone={profile.active ? colors.secondary : colors.danger}
+                    tone={profile.active ? "#E0F5DB" : "#B54F4F"}
                   >
                     {profile.active ? "Active" : "Inactive"}
                   </BodyText>
@@ -308,12 +323,12 @@ export default function MoreScreen() {
           <ActivityIndicator
             style={styles.profileLoader}
             size="small"
-            color={colors.secondary}
+            color="#E3F1E2"
           />
         )}
 
         {profileError !== "" && (
-          <BodyText size={12} tone={colors.danger} style={styles.profileError}>
+          <BodyText size={12} tone="#FFDCD8" style={styles.profileError}>
             {profileError}
           </BodyText>
         )}
@@ -323,14 +338,19 @@ export default function MoreScreen() {
           SYSTEM MODULES
       ===================================== */}
 
-      <BodyText
-        size={17}
-        weight="bold"
-        tone={colors.primary}
-        style={styles.sectionTitle}
-      >
-        System modules
-      </BodyText>
+      <View style={styles.sectionHeadingRow}>
+        <View style={styles.sectionHeadingIcon}>
+          <Ionicons name="apps-outline" size={18} color={colors.secondary} />
+        </View>
+        <BodyText
+          size={17}
+          weight="bold"
+          tone={colors.primary}
+          style={styles.sectionTitle}
+        >
+          System modules
+        </BodyText>
+      </View>
 
       <Surface style={styles.menuCard}>
         <MenuItem
@@ -376,14 +396,23 @@ export default function MoreScreen() {
 
       {isAdmin && (
         <>
-          <BodyText
-            size={17}
-            weight="bold"
-            tone={colors.primary}
-            style={styles.sectionTitle}
-          >
-            Administration
-          </BodyText>
+          <View style={styles.sectionHeadingRow}>
+            <View style={styles.sectionHeadingIcon}>
+              <Ionicons
+                name="shield-outline"
+                size={18}
+                color={colors.secondary}
+              />
+            </View>
+            <BodyText
+              size={17}
+              weight="bold"
+              tone={colors.primary}
+              style={styles.sectionTitle}
+            >
+              Administration
+            </BodyText>
+          </View>
 
           <Surface style={styles.menuCard}>
             <MenuItem
@@ -400,16 +429,25 @@ export default function MoreScreen() {
           ACCOUNT ACTIONS
       ===================================== */}
 
-      <BodyText
-        size={17}
-        weight="bold"
-        tone={colors.primary}
-        style={styles.sectionTitle}
-      >
-        Account
-      </BodyText>
+      <View style={styles.sectionHeadingRow}>
+        <View style={styles.sectionHeadingIcon}>
+          <Ionicons
+            name="person-circle-outline"
+            size={18}
+            color={colors.secondary}
+          />
+        </View>
+        <BodyText
+          size={17}
+          weight="bold"
+          tone={colors.primary}
+          style={styles.sectionTitle}
+        >
+          Account
+        </BodyText>
+      </View>
 
-      <Surface style={styles.menuCard}>
+      <Surface style={[styles.menuCard, styles.accountMenuCard]}>
         {signingOut ? (
           <View style={styles.signingOut}>
             <ActivityIndicator color={colors.primary} />
@@ -445,6 +483,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    marginBottom: 4,
   },
 
   headerText: {
@@ -453,25 +492,76 @@ const styles = StyleSheet.create({
 
   title: {
     marginTop: 4,
+    letterSpacing: -0.65,
   },
 
   subtitle: {
-    marginTop: 6,
+    marginTop: 7,
+    lineHeight: 20,
   },
 
   headerIcon: {
-    width: 46,
-    height: 46,
-    backgroundColor: colors.primarySoft,
-    borderRadius: 15,
+    width: 54,
+    height: 54,
+    backgroundColor: "#E6EEE6",
+    borderRadius: 19,
     justifyContent: "center",
     alignItems: "center",
     marginLeft: 10,
   },
 
+  headerIconInner: {
+    width: 41,
+    height: 41,
+    backgroundColor: "#F9FCF8",
+    borderRadius: 15,
+    justifyContent: "center",
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#D1DFD0",
+  },
+
   profileCard: {
-    marginTop: 27,
-    padding: 18,
+    marginTop: 24,
+    padding: 20,
+    backgroundColor: colors.primary,
+    borderWidth: 0,
+    borderRadius: 23,
+    overflow: "hidden",
+    elevation: 5,
+    shadowColor: "#143523",
+    shadowOpacity: 0.13,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+  },
+
+  profileGlow: {
+    position: "absolute",
+    right: -62,
+    top: -95,
+    width: 240,
+    height: 240,
+    borderRadius: 120,
+    backgroundColor: "#41684B",
+    opacity: 0.6,
+  },
+
+  profileGlowSmall: {
+    position: "absolute",
+    right: 55,
+    bottom: -100,
+    width: 175,
+    height: 175,
+    borderRadius: 90,
+    backgroundColor: "#55795B",
+    opacity: 0.3,
+  },
+
+  profileEyebrow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    marginBottom: 17,
   },
 
   profileRow: {
@@ -481,45 +571,54 @@ const styles = StyleSheet.create({
   },
 
   profileAvatar: {
-    width: 51,
-    height: 51,
-    backgroundColor: colors.primary,
-    borderRadius: 15,
+    width: 55,
+    height: 55,
+    backgroundColor: "#476951",
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: "#76927C",
     alignItems: "center",
     justifyContent: "center",
   },
 
   profileInfo: {
     flex: 1,
+    minWidth: 0,
   },
 
   profileEmail: {
-    marginTop: 5,
+    marginTop: 6,
+    lineHeight: 18,
   },
 
   badgesRow: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 8,
-    marginTop: 11,
+    marginTop: 13,
   },
 
   rolePill: {
-    backgroundColor: colors.primarySoft,
-    borderRadius: 7,
-    paddingHorizontal: 10,
+    backgroundColor: "#466950",
+    borderWidth: 1,
+    borderColor: "#64846B",
+    borderRadius: 9,
+    paddingHorizontal: 11,
     paddingVertical: 6,
   },
 
   statusPill: {
-    backgroundColor: colors.primarySoft,
-    borderRadius: 7,
-    paddingHorizontal: 10,
+    backgroundColor: "#315B3D",
+    borderWidth: 1,
+    borderColor: "#5A8665",
+    borderRadius: 9,
+    paddingHorizontal: 11,
     paddingVertical: 6,
   },
 
   inactivePill: {
     backgroundColor: "#FBEAEA",
+    borderColor: "#EAD1D1",
   },
 
   profileLoader: {
@@ -528,26 +627,56 @@ const styles = StyleSheet.create({
 
   profileError: {
     marginTop: 12,
+    lineHeight: 18,
+  },
+
+  sectionHeadingRow: {
+    marginTop: 25,
+    marginBottom: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+  },
+
+  sectionHeadingIcon: {
+    width: 31,
+    height: 31,
+    backgroundColor: "#E8F0E7",
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
   },
 
   sectionTitle: {
-    marginTop: 28,
-    marginBottom: 13,
+    letterSpacing: -0.25,
   },
 
   menuCard: {
-    paddingHorizontal: 15,
+    paddingHorizontal: 14,
     paddingVertical: 2,
+    borderRadius: 20,
+    borderColor: "#DDE7DC",
+    backgroundColor: "#FFFFFF",
+    elevation: 2,
+    shadowColor: "#31543D",
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+  },
+
+  accountMenuCard: {
+    borderColor: "#F0DFDB",
+    backgroundColor: "#FFFEFD",
   },
 
   menuItem: {
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    minHeight: 77,
+    minHeight: 79,
     paddingVertical: 13,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
+    borderBottomColor: "#E5ECE5",
   },
 
   pressed: {
@@ -555,10 +684,10 @@ const styles = StyleSheet.create({
   },
 
   menuIcon: {
-    width: 42,
-    height: 42,
-    backgroundColor: colors.primarySoft,
-    borderRadius: 12,
+    width: 45,
+    height: 45,
+    backgroundColor: "#EBF2E9",
+    borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -569,6 +698,7 @@ const styles = StyleSheet.create({
 
   menuText: {
     flex: 1,
+    minWidth: 0,
   },
 
   menuSubtitle: {
@@ -587,5 +717,6 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginTop: 28,
     marginBottom: 14,
+    lineHeight: 17,
   },
 });

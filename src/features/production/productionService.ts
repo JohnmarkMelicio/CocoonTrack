@@ -173,19 +173,42 @@ export function subscribeToProductionRecords(
   return onSnapshot(
     collection(db, "productionRecords"),
     (snapshot) => {
-      const records: ProductionRecord[] = [];
+      // Keep Firestore timestamps separate from display-formatted dates.
+      // This ensures newly recorded production appears first, even when
+      // its productionDate is earlier than another record's date.
+      const datedRecords: {
+        record: ProductionRecord;
+        createdAtMs: number;
+        productionDateMs: number;
+      }[] = [];
 
       snapshot.forEach((document) => {
-        const record = mapProduction(document.id, document.data());
+        const data = document.data();
+        const record = mapProduction(document.id, data);
 
         if (record) {
-          records.push(record);
+          datedRecords.push({
+            record,
+            createdAtMs:
+              data.createdAt instanceof Timestamp
+                ? data.createdAt.toMillis()
+                : 0,
+            productionDateMs:
+              data.productionDate instanceof Timestamp
+                ? data.productionDate.toMillis()
+                : 0,
+          });
         }
       });
 
-      records.sort((a, b) => b.productionDate.localeCompare(a.productionDate));
+      datedRecords.sort(
+        (a, b) =>
+          b.createdAtMs - a.createdAtMs ||
+          b.productionDateMs - a.productionDateMs ||
+          a.record.id.localeCompare(b.record.id),
+      );
 
-      onData(records);
+      onData(datedRecords.map(({ record }) => record));
     },
     onError,
   );

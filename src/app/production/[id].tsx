@@ -372,6 +372,17 @@ export default function ProductionDetailsScreen() {
       </BodyText>
 
       <Surface style={styles.details}>
+        <InfoRow label="Record source" value="From Production" />
+        <InfoRow
+          label="Stock-In method"
+          value={
+            received
+              ? "Automatic (linked receipt)"
+              : pending
+                ? "Not yet received"
+                : "Earlier record"
+          }
+        />
         <InfoRow label="Batch ID" value={record.batchId} />
 
         <InfoRow label="Product" value={record.product} />
@@ -420,8 +431,12 @@ export default function ProductionDetailsScreen() {
         {received && (
           <>
             <InfoRow label="Date received" value={record.receivedAt} />
-
-            <InfoRow label="Stock movement ID" value={record.movementId} />
+            <InfoRow label="Inventory ID" value={record.inventoryId} />
+            <InfoRow label="Stock-In movement ID" value={record.movementId} />
+            <InfoRow
+              label="Receipt result"
+              value="Inventory credited; Stock-In linked"
+            />
           </>
         )}
       </Surface>
@@ -489,6 +504,35 @@ export default function ProductionDetailsScreen() {
             View updated inventory
           </BodyText>
         </Pressable>
+      )}
+
+      {/* The exact automatic Stock-In created by this production receipt. */}
+      {received && record.movementId !== "" && (
+        <Pressable
+          accessibilityRole="button"
+          style={styles.outlineButton}
+          onPress={() =>
+            router.push({
+              pathname: "/movements/[id]",
+              params: { id: record.movementId },
+            })
+          }
+        >
+          <Ionicons
+            name="arrow-down-outline"
+            size={18}
+            color={colors.primary}
+          />
+          <BodyText size={13} weight="semibold" tone={colors.primary}>
+            View linked automatic Stock-In
+          </BodyText>
+        </Pressable>
+      )}
+      {received && (
+        <BodyText size={12} tone={colors.muted} style={styles.receiptNote}>
+          The linked Stock-In documents this production's inventory increase. It
+          is not a second stock addition.
+        </BodyText>
       )}
 
       <Pressable style={styles.backBottom} onPress={goBack}>
@@ -622,6 +666,10 @@ const styles = StyleSheet.create({
   },
   error: {
     marginTop: 13,
+  },
+  receiptNote: {
+    marginTop: 14,
+    lineHeight: 19,
   },
   backBottom: {
     paddingVertical: 20,

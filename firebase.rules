@@ -422,7 +422,11 @@ function validNewAdminProfile(d) {
 
     
 function normalInventoryCreate(inventoryId, d) {
-  return d.keys().hasAll([
+  // Optional to preserve older clients; immutable after batch creation.
+  // New clients must use the correct source for this creation path.
+
+  return (!d.keys().hasAny(["originalSource"]) || d.originalSource == "inventory")
+    && d.keys().hasAll([
       "batchId", "product", "quantityKg",
       "storageLocation", "isDemo",
       "createdAt", "createdBy",
@@ -433,7 +437,7 @@ function normalInventoryCreate(inventoryId, d) {
       "storageLocation", "isDemo",
       "createdAt", "createdBy",
       "lastUpdated", "updatedBy",
-      "classification", "silkwormCode"
+      "classification", "silkwormCode", "originalSource"
     ])
     && (
       (
@@ -459,9 +463,13 @@ function normalInventoryCreate(inventoryId, d) {
 
     
 function receivedInventoryCreate(inventoryId, d) {
+  // Optional to preserve older clients; immutable after batch creation.
+  // New clients must use the correct source for this creation path.
+
   let movementId = d.lastMovementId;
 
-  return d.keys().hasAll([
+  return (!d.keys().hasAny(["originalSource"]) || d.originalSource == "production")
+    && d.keys().hasAll([
       "batchId", "product", "quantityKg",
       "storageLocation", "isDemo",
       "createdAt", "createdBy",
@@ -472,7 +480,7 @@ function receivedInventoryCreate(inventoryId, d) {
       "storageLocation", "isDemo",
       "createdAt", "createdBy",
       "lastUpdated", "updatedBy", "lastMovementId",
-      "classification", "silkwormCode"
+      "classification", "silkwormCode", "originalSource"
     ])
     && validInventoryFields(d)
     && movementId is string
@@ -557,9 +565,13 @@ function receivedInventoryCreate(inventoryId, d) {
 
     
 function purchasedInventoryCreate(inventoryId, d) {
+  // Optional to preserve older clients; immutable after batch creation.
+  // New clients must use the correct source for this creation path.
+
   let movementId = d.lastMovementId;
 
-  return d.keys().hasAll([
+  return (!d.keys().hasAny(["originalSource"]) || d.originalSource == "stock_movements")
+    && d.keys().hasAll([
       "batchId", "product", "quantityKg",
       "storageLocation", "isDemo",
       "createdAt", "createdBy",
@@ -570,7 +582,7 @@ function purchasedInventoryCreate(inventoryId, d) {
       "storageLocation", "isDemo",
       "createdAt", "createdBy",
       "lastUpdated", "updatedBy", "lastMovementId",
-      "classification", "silkwormCode"
+      "classification", "silkwormCode", "originalSource"
     ])
     && validInventoryFields(d)
     && movementId is string
@@ -633,7 +645,11 @@ function farmerInventoryMovementMatches(inventoryId, d) {
 
     
 function farmerPurchaseInventoryCreate(inventoryId, d) {
-  return d.keys().hasAll([
+  // Optional to preserve older clients; immutable after batch creation.
+  // New clients must use the correct source for this creation path.
+
+  return (!d.keys().hasAny(["originalSource"]) || d.originalSource == "farmer_purchase")
+    && d.keys().hasAll([
       "batchId", "product", "quantityKg",
       "storageLocation", "isDemo",
       "createdAt", "createdBy",
@@ -645,7 +661,7 @@ function farmerPurchaseInventoryCreate(inventoryId, d) {
       "storageLocation", "isDemo",
       "createdAt", "createdBy",
       "lastUpdated", "updatedBy", "lastMovementId",
-      "classification", "silkwormCode"
+      "classification", "silkwormCode", "originalSource"
     ])
     && validBatchId(d.batchId)
     && d.product == "Cocoon"

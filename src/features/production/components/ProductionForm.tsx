@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   ActivityIndicator,
@@ -9,6 +9,16 @@ import {
   TextInput,
   View,
 } from "react-native";
+
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  where,
+} from "firebase/firestore";
 
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { router } from "expo-router";
@@ -29,7 +39,9 @@ import type {
   ProductionBatchMode,
 } from "@/features/production/productionWorkflowService";
 
-import { colors, radius } from "@/theme/tokens";
+import { db } from "@/services/firebase/config";
+
+import { colors, fonts, radius } from "@/theme/tokens";
 
 interface ProductionSaveResult {
   id: string;
@@ -46,12 +58,59 @@ function todayPH(): string {
   return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
+// Uses the same product/year prefix and next-number convention as Stock Movements.
+// Suggestions are not reservations; the existing inventoryBatchKeys transaction
+// remains the authoritative guarantee when Inventory is created.
+async function suggestProductionBatchId(
+  product: InventoryProduct,
+  inventory: InventoryRecord[],
+): Promise<string> {
+  const year = new Date(Date.now() + 8 * 60 * 60 * 1000).getUTCFullYear();
+  const prefix = `${product === "Cocoon" ? "COC" : "RS"}-${year}-`;
+  const used = new Set(inventory.map((item) => item.batchId.toUpperCase()));
+
+  let next = 1;
+  for (const id of used) {
+    if (!id.startsWith(prefix)) continue;
+    const suffix = id.slice(prefix.length);
+    if (/^\d+$/.test(suffix)) {
+      next = Math.max(next, Number(suffix) + 1);
+    }
+  }
+
+  for (let attempt = 0; attempt < 1000; attempt++) {
+    const candidate = `${prefix}${String(next++).padStart(3, "0")}`;
+    if (used.has(candidate)) continue;
+
+    // Check reserved/received batches AND Pending production records.
+    // productionRecords is readable by administrators under existing rules.
+    const [key, production] = await Promise.all([
+      getDoc(doc(db, "inventoryBatchKeys", candidate)),
+      getDocs(
+        query(
+          collection(db, "productionRecords"),
+          where("batchId", "==", candidate),
+          limit(1),
+        ),
+      ),
+    ]);
+
+    if (!key.exists() && production.empty) return candidate;
+  }
+
+  throw new Error("No available Batch ID found. Enter one manually.");
+}
+
 export default function ProductionForm({ inventory, onSave }: Props) {
-  const [mode, setMode] = useState<ProductionBatchMode>("existing");
+  const [mode, setMode] = useState<ProductionBatchMode>("new");
   const [selectedId, setSelectedId] = useState("");
   const [search, setSearch] = useState("");
   const [product, setProduct] = useState<InventoryProduct>("Cocoon");
   const [newBatchId, setNewBatchId] = useState("");
+  const [manualBatchId, setManualBatchId] = useState(false);
+  const [suggestingBatchId, setSuggestingBatchId] = useState(false);
+  const [batchSuggestionError, setBatchSuggestionError] = useState("");
+  const [suggestionVersion, setSuggestionVersion] = useState(0);
   const [location, setLocation] = useState("");
 
   // Cocoon-only attributes for new production batches.
@@ -80,6 +139,35 @@ export default function ProductionForm({ inventory, onSave }: Props) {
       ),
     );
   }, [inventory, search]);
+
+  useEffect(() => {
+    if (mode !== "new" || manualBatchId) return;
+
+    let cancelled = false;
+    setNewBatchId("");
+    setBatchSuggestionError("");
+    setSuggestingBatchId(true);
+
+    void suggestProductionBatchId(product, inventory)
+      .then((suggestion) => {
+        if (!cancelled) setNewBatchId(suggestion);
+      })
+      .catch((caught: unknown) => {
+        if (!cancelled) {
+          console.error("Production Batch ID suggestion failed:", caught);
+          setBatchSuggestionError(
+            "Unable to suggest a Batch ID. Try again or enter one manually.",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setSuggestingBatchId(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, product, inventory, manualBatchId, suggestionVersion]);
 
   function buildInput(): NewProductionInput | null {
     setError("");
@@ -182,7 +270,11 @@ export default function ProductionForm({ inventory, onSave }: Props) {
   }
 
   async function saveProduction() {
-    if (submittingRef.current) return;
+    if (
+      submittingRef.current ||
+      (mode === "new" && !manualBatchId && suggestingBatchId)
+    )
+      return;
 
     const input = buildInput();
     if (!input) return;
@@ -192,6 +284,24 @@ export default function ProductionForm({ inventory, onSave }: Props) {
     setError("");
 
     try {
+      // Also reject manually entered IDs already assigned to a Pending
+      // production, which has not yet created its inventoryBatchKey.
+      if (input.batchMode === "new") {
+        const duplicates = await getDocs(
+          query(
+            collection(db, "productionRecords"),
+            where("batchId", "==", input.batchId),
+            limit(1),
+          ),
+        );
+        if (!duplicates.empty) {
+          throw new Error(
+            "This Batch ID is already used by a production record. " +
+              "Use another ID or switch to an existing inventory batch.",
+          );
+        }
+      }
+
       const result = await onSave(input);
 
       if (!result.receiptConfirmed) {
@@ -236,32 +346,58 @@ export default function ProductionForm({ inventory, onSave }: Props) {
         </BodyText>
       </Pressable>
 
-      <BodyText size={13} weight="semibold" tone={colors.secondary}>
-        CocoonTrack
-      </BodyText>
+      {/* Visual-only header. The production form and receipt flow are unchanged. */}
+      <View style={styles.heroHeader}>
+        <View pointerEvents="none" style={styles.heroDecoration} />
+        <View pointerEvents="none" style={styles.heroDecorationSmall} />
+        <View style={styles.heroTopRow}>
+          <View style={styles.heroEyebrow}>
+            <Ionicons name="leaf-outline" size={15} color="#E1EDDF" />
+            <BodyText size={12} weight="semibold" tone="#E1EDDF">
+              CocoonTrack
+            </BodyText>
+          </View>
+          <View style={styles.heroIcon}>
+            <Ionicons name="flask-outline" size={23} color="#FFFFFF" />
+          </View>
+        </View>
 
-      <BodyText
-        size={27}
-        weight="bold"
-        tone={colors.primary}
-        style={styles.title}
-      >
-        Add production
-      </BodyText>
+        <BodyText size={25} weight="bold" tone="#FFFFFF" style={styles.title}>
+          Add production
+        </BodyText>
 
-      <BodyText size={13} tone={colors.muted} style={styles.subtitle}>
-        Record finished Cocoon or Raw Silk production.
-      </BodyText>
+        <BodyText size={12} tone="#E0EBE0" style={styles.subtitle}>
+          Record finished Cocoon or Raw Silk production.
+        </BodyText>
+      </View>
 
       <Surface style={styles.form}>
-        <BodyText
-          size={16}
-          weight="bold"
-          tone={colors.primary}
-          style={styles.heading}
-        >
-          Production information
-        </BodyText>
+        <View style={styles.formHeadingRow}>
+          <View style={styles.formHeadingIcon}>
+            <Ionicons
+              name="layers-outline"
+              size={20}
+              color={colors.secondary}
+            />
+          </View>
+          <View style={styles.formHeadingText}>
+            <BodyText
+              size={16}
+              weight="bold"
+              tone={colors.primary}
+              style={styles.heading}
+            >
+              Production information
+            </BodyText>
+            <BodyText
+              size={11}
+              tone={colors.muted}
+              style={styles.formHeadingCaption}
+            >
+              Batch selection and production details
+            </BodyText>
+          </View>
+        </View>
 
         {/* Batch type */}
         <BodyText
@@ -284,6 +420,15 @@ export default function ProductionForm({ inventory, onSave }: Props) {
               }}
               style={[styles.option, mode === option && styles.selected]}
             >
+              <Ionicons
+                name={
+                  option === "existing"
+                    ? "albums-outline"
+                    : "add-circle-outline"
+                }
+                size={18}
+                color={mode === option ? colors.surface : colors.secondary}
+              />
               <BodyText
                 size={12}
                 weight="semibold"
@@ -314,7 +459,7 @@ export default function ProductionForm({ inventory, onSave }: Props) {
               placeholderTextColor="#9BA79D"
               autoCorrect={false}
               editable={!saving}
-              style={styles.input}
+              style={[styles.input, styles.existingBatchSearch]}
             />
 
             <ScrollView
@@ -361,6 +506,16 @@ export default function ProductionForm({ inventory, onSave }: Props) {
 
             {selectedBatch && (
               <View style={styles.selectionInfo}>
+                <View style={styles.selectedBatchHeading}>
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={18}
+                    color={colors.secondary}
+                  />
+                  <BodyText size={11} weight="semibold" tone={colors.secondary}>
+                    Selected inventory batch
+                  </BodyText>
+                </View>
                 <BodyText size={13} weight="semibold" tone={colors.primary}>
                   {selectedBatch.product} · {selectedBatch.batchId}
                 </BodyText>
@@ -429,13 +584,26 @@ export default function ProductionForm({ inventory, onSave }: Props) {
                   key={option}
                   disabled={saving}
                   onPress={() => {
+                    if (option === product) return;
                     setProduct(option);
                     setClassification("");
                     setSilkwormCode("");
+                    setManualBatchId(false);
+                    setNewBatchId("");
+                    setBatchSuggestionError("");
                     setError("");
                   }}
                   style={[styles.option, product === option && styles.selected]}
                 >
+                  <Ionicons
+                    name={
+                      option === "Cocoon" ? "leaf-outline" : "layers-outline"
+                    }
+                    size={18}
+                    color={
+                      product === option ? colors.surface : colors.secondary
+                    }
+                  />
                   <BodyText
                     size={12}
                     weight="semibold"
@@ -451,7 +619,17 @@ export default function ProductionForm({ inventory, onSave }: Props) {
 
             {/* Cocoon-only attributes */}
             {product === "Cocoon" && (
-              <>
+              <View style={styles.cocoonSection}>
+                <View style={styles.cocoonSectionHeading}>
+                  <Ionicons
+                    name="leaf-outline"
+                    size={17}
+                    color={colors.secondary}
+                  />
+                  <BodyText size={12} weight="bold" tone={colors.primary}>
+                    Cocoon attributes
+                  </BodyText>
+                </View>
                 <BodyText
                   size={12}
                   weight="semibold"
@@ -485,6 +663,18 @@ export default function ProductionForm({ inventory, onSave }: Props) {
                     );
                   })}
                 </View>
+                {classification !== "" && (
+                  <View style={styles.selectionHint}>
+                    <Ionicons
+                      name="checkmark-circle-outline"
+                      size={16}
+                      color={colors.secondary}
+                    />
+                    <BodyText size={11} tone={colors.secondary}>
+                      Selected: Class {classification}
+                    </BodyText>
+                  </View>
+                )}
 
                 <BodyText
                   size={12}
@@ -525,7 +715,19 @@ export default function ProductionForm({ inventory, onSave }: Props) {
                     );
                   })}
                 </ScrollView>
-              </>
+                {silkwormCode !== "" && (
+                  <View style={styles.selectionHint}>
+                    <Ionicons
+                      name="checkmark-circle-outline"
+                      size={16}
+                      color={colors.secondary}
+                    />
+                    <BodyText size={11} tone={colors.secondary}>
+                      Selected: {silkwormCode}
+                    </BodyText>
+                  </View>
+                )}
+              </View>
             )}
 
             {/* New batch ID */}
@@ -541,13 +743,79 @@ export default function ProductionForm({ inventory, onSave }: Props) {
             <TextInput
               value={newBatchId}
               onChangeText={setNewBatchId}
-              placeholder="Example: COC-003"
+              placeholder={
+                suggestingBatchId
+                  ? "Generating Batch ID..."
+                  : `Example: ${product === "Cocoon" ? "COC" : "RS"}-${todayPH().slice(0, 4)}-001`
+              }
               placeholderTextColor="#9BA79D"
               autoCapitalize="characters"
-              editable={!saving}
+              autoCorrect={false}
+              editable={!saving && manualBatchId}
               maxLength={40}
-              style={styles.input}
+              style={[styles.input, styles.batchIdInput]}
             />
+
+            <View style={styles.batchIdActions}>
+              <Pressable
+                disabled={saving}
+                accessibilityRole="button"
+                onPress={() => {
+                  if (!manualBatchId) setSuggestingBatchId(false);
+                  setManualBatchId((current) => !current);
+                  setBatchSuggestionError("");
+                  setError("");
+                }}
+                style={styles.batchIdAction}
+              >
+                <Ionicons
+                  name={manualBatchId ? "flash-outline" : "pencil-outline"}
+                  size={16}
+                  color={colors.primary}
+                />
+                <BodyText size={12} weight="semibold" tone={colors.primary}>
+                  {manualBatchId ? "Use automatic ID" : "Enter ID manually"}
+                </BodyText>
+              </Pressable>
+
+              {!manualBatchId && (
+                <Pressable
+                  disabled={saving || suggestingBatchId}
+                  accessibilityRole="button"
+                  onPress={() => setSuggestionVersion((value) => value + 1)}
+                  style={styles.batchIdAction}
+                >
+                  {suggestingBatchId ? (
+                    <ActivityIndicator size="small" color={colors.secondary} />
+                  ) : (
+                    <Ionicons
+                      name="refresh-outline"
+                      size={16}
+                      color={colors.secondary}
+                    />
+                  )}
+                  <BodyText size={12} tone={colors.secondary}>
+                    {suggestingBatchId ? "Checking..." : "Refresh"}
+                  </BodyText>
+                </Pressable>
+              )}
+            </View>
+
+            <BodyText size={11} tone={colors.muted} style={styles.batchIdHelp}>
+              {manualBatchId
+                ? "Enter a unique Batch ID (3–40 letters, numbers, or hyphens)."
+                : "Suggested automatically. The ID is checked again when saved."}
+            </BodyText>
+
+            {batchSuggestionError !== "" && !manualBatchId && (
+              <BodyText
+                size={12}
+                tone={colors.danger}
+                style={styles.batchIdHelp}
+              >
+                {batchSuggestionError}
+              </BodyText>
+            )}
 
             {/* Storage location */}
             <BodyText
@@ -570,6 +838,21 @@ export default function ProductionForm({ inventory, onSave }: Props) {
             />
           </>
         )}
+
+        {/* Visual section divider only; fields and values below are unchanged. */}
+        <View style={styles.detailsHeading}>
+          <View style={styles.detailsHeadingIcon}>
+            <Ionicons
+              name="calendar-outline"
+              size={17}
+              color={colors.secondary}
+            />
+          </View>
+          <BodyText size={14} weight="bold" tone={colors.primary}>
+            Production details
+          </BodyText>
+          <View style={styles.detailsRule} />
+        </View>
 
         {/* Production date */}
         <BodyText
@@ -661,7 +944,9 @@ export default function ProductionForm({ inventory, onSave }: Props) {
 
       {/* Single save button */}
       <Pressable
-        disabled={saving}
+        disabled={
+          saving || (mode === "new" && !manualBatchId && suggestingBatchId)
+        }
         onPress={() => void saveProduction()}
         style={[styles.saveButton, saving && styles.disabled]}
       >
@@ -694,106 +979,245 @@ const styles = StyleSheet.create({
   back: {
     flexDirection: "row",
     alignItems: "center",
+    alignSelf: "flex-start",
     gap: 9,
-    marginBottom: 25,
+    marginBottom: 14,
+    paddingVertical: 7,
+    paddingRight: 12,
   },
-  title: {
-    marginTop: 5,
+  heroHeader: {
+    borderRadius: radius.large,
+    backgroundColor: colors.primary,
+    overflow: "hidden",
+    paddingHorizontal: 20,
+    paddingTop: 17,
+    paddingBottom: 19,
+    marginBottom: 17,
+    shadowColor: colors.primary,
+    shadowOpacity: 0.11,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 5 },
+    elevation: 3,
   },
-  subtitle: {
-    marginTop: 7,
-    marginBottom: 24,
+  heroDecoration: {
+    position: "absolute",
+    width: 190,
+    height: 190,
+    borderRadius: 95,
+    backgroundColor: "#385843",
+    right: -75,
+    top: -78,
+    opacity: 0.62,
   },
+  heroDecorationSmall: {
+    position: "absolute",
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    backgroundColor: "#47684E",
+    right: 30,
+    bottom: -95,
+    opacity: 0.35,
+  },
+  heroTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 3,
+  },
+  heroEyebrow: { flexDirection: "row", alignItems: "center", gap: 7 },
+  heroIcon: {
+    width: 39,
+    height: 39,
+    borderRadius: 12,
+    backgroundColor: "#496450",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  title: { marginTop: 2, letterSpacing: -0.55 },
+  subtitle: { marginTop: 7, maxWidth: 335, lineHeight: 18 },
   form: {
     padding: 18,
+    borderRadius: radius.large,
+    borderColor: "#DEE7DE",
+    backgroundColor: colors.surface,
+    shadowColor: colors.primary,
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
   },
-  heading: {
-    marginBottom: 20,
-  },
-  label: {
-    marginBottom: 9,
-  },
-  options: {
+  formHeadingRow: {
     flexDirection: "row",
-    gap: 9,
+    alignItems: "center",
+    gap: 12,
     marginBottom: 21,
+    paddingBottom: 17,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
   },
-  option: {
-    flex: 1,
-    minHeight: 48,
+  formHeadingIcon: {
+    width: 43,
+    height: 43,
+    borderRadius: 13,
+    backgroundColor: colors.primarySoft,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: radius.small,
+  },
+  formHeadingText: { flex: 1 },
+  formHeadingCaption: { marginTop: 4 },
+  heading: { letterSpacing: -0.3 },
+  label: { marginBottom: 9 },
+  options: { flexDirection: "row", gap: 9, marginBottom: 19 },
+  option: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 54,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    paddingHorizontal: 7,
+    borderColor: "#DAE4D9",
+    backgroundColor: "#FBFCFA",
+    paddingHorizontal: 5,
   },
-  selected: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
+  selected: { backgroundColor: colors.primary, borderColor: colors.primary },
   input: {
-    height: 50,
+    height: 52,
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.small,
-    backgroundColor: colors.surface,
-    paddingHorizontal: 13,
-    marginBottom: 20,
+    borderColor: "#D7E1D7",
+    borderRadius: 12,
+    backgroundColor: "#FCFDFB",
+    paddingHorizontal: 14,
+    marginBottom: 19,
     fontSize: 13,
+    fontFamily: fonts.regular,
     color: colors.text,
   },
-  batchScroll: {
-    marginTop: 3,
-    marginBottom: 20,
+  existingBatchSearch: { marginBottom: 14 },
+  batchIdInput: { marginBottom: 8 },
+  batchIdActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 14,
+    marginBottom: 7,
   },
-  batchOptions: {
-    gap: 9,
-    paddingRight: 8,
+  batchIdAction: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    minHeight: 34,
+    paddingHorizontal: 2,
   },
+  batchIdHelp: { marginBottom: 16, lineHeight: 17 },
+  batchScroll: { marginTop: 2, marginBottom: 19 },
+  batchOptions: { gap: 9, paddingRight: 10 },
   batchChip: {
-    minWidth: 113,
-    minHeight: 56,
-    borderRadius: radius.small,
+    minWidth: 115,
+    minHeight: 60,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: "#DAE4D9",
+    backgroundColor: "#FBFCFA",
     justifyContent: "center",
     paddingHorizontal: 13,
-    gap: 4,
+    gap: 5,
   },
   selectionInfo: {
-    backgroundColor: colors.primarySoft,
+    backgroundColor: "#F1F6F0",
+    borderWidth: 1,
+    borderColor: "#DDE7DC",
     padding: 14,
-    borderRadius: radius.small,
+    borderRadius: 12,
     marginBottom: 20,
   },
-  selectionSub: {
+  selectedBatchHeading: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 10,
+  },
+  selectionSub: { marginTop: 6 },
+  cocoonSection: {
+    marginBottom: 19,
+    paddingTop: 14,
+    paddingHorizontal: 12,
+    paddingBottom: 2,
+    borderRadius: 14,
+    backgroundColor: "#F2F6F0",
+    borderColor: "#E1E9DF",
+    borderWidth: 1,
+  },
+  cocoonSectionHeading: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 15,
+  },
+  classOptions: { flexDirection: "row", gap: 6, marginBottom: 15 },
+  classChip: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 46,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#D9E2D8",
+    backgroundColor: colors.surface,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  codeChip: {
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#D9E2D8",
+    backgroundColor: colors.surface,
+    paddingHorizontal: 13,
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  selectionHint: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: -5,
+    marginBottom: 14,
+  },
+  detailsHeading: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
     marginTop: 6,
+    marginBottom: 19,
   },
-  notes: {
-    height: 95,
-    paddingTop: 13,
+  detailsHeadingIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: colors.primarySoft,
+    alignItems: "center",
+    justifyContent: "center",
   },
+  detailsRule: { flex: 1, height: 1, backgroundColor: colors.border },
+  notes: { height: 95, paddingTop: 13 },
   information: {
     flexDirection: "row",
     alignItems: "flex-start",
-    gap: 9,
-    padding: 14,
+    gap: 10,
+    padding: 15,
     marginTop: 18,
-    borderRadius: radius.small,
-    backgroundColor: colors.primarySoft,
+    borderRadius: 13,
+    backgroundColor: "#ECF3EA",
+    borderWidth: 1,
+    borderColor: "#D9E7D8",
   },
-  informationText: {
-    flex: 1,
-    lineHeight: 19,
-  },
-  error: {
-    marginTop: 15,
-  },
+  informationText: { flex: 1, lineHeight: 19 },
+  error: { marginTop: 15, lineHeight: 19 },
   saveButton: {
-    minHeight: 54,
-    borderRadius: radius.small,
+    minHeight: 56,
+    borderRadius: 13,
     backgroundColor: colors.primary,
     alignItems: "center",
     justifyContent: "center",
@@ -801,33 +1225,11 @@ const styles = StyleSheet.create({
     gap: 10,
     marginTop: 19,
     marginBottom: 12,
+    shadowColor: colors.primary,
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3,
   },
-  disabled: {
-    opacity: 0.6,
-  },
-  classOptions: {
-    flexDirection: "row",
-    gap: 7,
-    marginBottom: 20,
-  },
-  classChip: {
-    flex: 1,
-    minHeight: 42,
-    borderRadius: radius.small,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  codeChip: {
-    borderRadius: radius.small,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    paddingHorizontal: 13,
-    minHeight: 42,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  disabled: { opacity: 0.6 },
 });

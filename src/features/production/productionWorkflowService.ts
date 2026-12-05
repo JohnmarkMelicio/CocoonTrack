@@ -448,6 +448,8 @@ export async function confirmProductionReceipt(
           product: production.product,
           quantityKg: newQuantityKg,
           storageLocation: production.storageLocation,
+          // New production output batch only; existing batch origin is unchanged.
+          originalSource: "production",
 
           ...(cocoonAttributes ?? {}),
 

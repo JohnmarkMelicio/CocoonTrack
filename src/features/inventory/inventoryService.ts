@@ -43,6 +43,39 @@ export const SILKWORM_CODES = [
 
 export type SilkwormCode = (typeof SILKWORM_CODES)[number];
 
+export type OriginalInventorySource =
+  | "inventory"
+  | "production"
+  | "stock_movements"
+  | "farmer_purchase";
+
+// Permanent batch creation source, distinct from each later Stock Movement.
+export function inventoryOriginLabel(source: OriginalInventorySource): string {
+  switch (source) {
+    case "inventory":
+      return "From Inventory";
+    case "production":
+      return "From Production";
+    case "stock_movements":
+      return "From Stock Movements";
+    case "farmer_purchase":
+      return "From Farmer Purchase";
+  }
+}
+
+function readOriginalSource(
+  value: unknown,
+): OriginalInventorySource | undefined {
+  if (
+    value === "inventory" ||
+    value === "production" ||
+    value === "stock_movements" ||
+    value === "farmer_purchase"
+  )
+    return value;
+  return undefined;
+}
+
 export interface InventoryRecord {
   id: string;
   batchId: string;
@@ -51,6 +84,7 @@ export interface InventoryRecord {
   storageLocation: string;
   lastUpdated: string;
   isDemo: boolean;
+  originalSource?: OriginalInventorySource;
 
   // Optional because existing inventory records
   // may not contain Cocoon attributes.
@@ -196,6 +230,7 @@ function mapInventoryDocument(
     storageLocation: data.storageLocation,
     lastUpdated: formatDate(data.lastUpdated),
     isDemo: data.isDemo === true,
+    originalSource: readOriginalSource(data.originalSource),
 
     // Older inventory records remain readable.
     classification:
@@ -218,19 +253,37 @@ export function subscribeToInventory(
   return onSnapshot(
     collection(db, "inventory"),
     (snapshot) => {
-      const records: InventoryRecord[] = [];
+      // Keep the actual Firestore timestamp for sorting.
+      // InventoryRecord.lastUpdated is a date-only display string,
+      // so comparing it would lose the time of day.
+      const records: { item: InventoryRecord; updatedAtMs: number }[] = [];
 
       snapshot.forEach((document) => {
         const item = mapInventoryDocument(document);
 
         if (item) {
-          records.push(item);
+          const data = document.data();
+          const updatedAtMs =
+            data.lastUpdated instanceof Timestamp
+              ? data.lastUpdated.toMillis()
+              : data.createdAt instanceof Timestamp
+                ? data.createdAt.toMillis()
+                : 0;
+
+          records.push({ item, updatedAtMs });
         }
       });
 
-      records.sort((a, b) => a.batchId.localeCompare(b.batchId));
+      // Most recently created/updated inventory appears at the top.
+      // Stable Batch ID/record ID tie-breakers keep the order predictable.
+      records.sort(
+        (a, b) =>
+          b.updatedAtMs - a.updatedAtMs ||
+          a.item.batchId.localeCompare(b.item.batchId) ||
+          a.item.id.localeCompare(b.item.id),
+      );
 
-      onData(records);
+      onData(records.map(({ item }) => item));
     },
     onError,
   );
@@ -330,6 +383,9 @@ export async function addInventory(input: InventoryFormInput): Promise<string> {
             silkwormCode: values.silkwormCode,
           }
         : {}),
+
+      // Permanent origin. Existing movements must never overwrite this field.
+      originalSource: "inventory",
 
       // Preserve the existing opening-stock marker.
       isDemo: false,

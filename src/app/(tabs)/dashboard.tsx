@@ -61,8 +61,11 @@ function InventoryCard({
         weight="bold"
         tone={colors.primary}
         style={styles.inventoryValue}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.7}
       >
-        {quantity.toFixed(1)}
+        {quantity.toFixed(3)}
         <BodyText size={12} tone={colors.muted}>
           {" "}
           kg
@@ -101,11 +104,23 @@ function DashboardProductionChart({ months }: { months: MonthlyProduction[] }) {
     <Surface style={styles.chartCard}>
       {/* Chart title */}
       <View style={styles.chartHeader}>
-        <BodyText size={13} weight="semibold" tone={colors.primary}>
-          Last 6 months
-        </BodyText>
-
-        <Ionicons name="bar-chart-outline" size={20} color={colors.secondary} />
+        <View style={styles.chartTitleGroup}>
+          <View style={styles.chartHeadingIcon}>
+            <Ionicons
+              name="trending-up-outline"
+              size={19}
+              color={colors.secondary}
+            />
+          </View>
+          <BodyText size={13} weight="semibold" tone={colors.primary}>
+            Monthly production
+          </BodyText>
+        </View>
+        <View style={styles.chartPeriod}>
+          <BodyText size={10} weight="semibold" tone={colors.secondary}>
+            LAST 6 MONTHS
+          </BodyText>
+        </View>
       </View>
 
       {/* Chart legend */}
@@ -129,50 +144,58 @@ function DashboardProductionChart({ months }: { months: MonthlyProduction[] }) {
 
       {/* Bar graph */}
       {hasProduction ? (
-        <View style={styles.chart}>
-          {months.map((month) => {
-            const cocoonHeight = calculateHeight(month.cocoonKg);
+        <View style={styles.chartFrame}>
+          <View style={styles.chartGrid} pointerEvents="none">
+            <View style={styles.chartGridLine} />
+            <View style={styles.chartGridLine} />
+            <View style={styles.chartGridLine} />
+            <View style={styles.chartGridLine} />
+          </View>
+          <View style={styles.chart}>
+            {months.map((month) => {
+              const cocoonHeight = calculateHeight(month.cocoonKg);
 
-            const silkHeight = calculateHeight(month.rawSilkKg);
+              const silkHeight = calculateHeight(month.rawSilkKg);
 
-            const monthName = month.label.split(" ")[0];
+              const monthName = month.label.split(" ")[0];
 
-            return (
-              <View key={month.monthKey} style={styles.monthColumn}>
-                <View style={styles.barArea}>
-                  {/* Cocoon bar */}
-                  <View
-                    style={[
-                      styles.bar,
-                      {
-                        backgroundColor: COCOON_COLOR,
-                        height: cocoonHeight,
-                      },
-                    ]}
-                  />
+              return (
+                <View key={month.monthKey} style={styles.monthColumn}>
+                  <View style={styles.barArea}>
+                    {/* Cocoon bar */}
+                    <View
+                      style={[
+                        styles.bar,
+                        {
+                          backgroundColor: COCOON_COLOR,
+                          height: cocoonHeight,
+                        },
+                      ]}
+                    />
 
-                  {/* Raw Silk bar */}
-                  <View
-                    style={[
-                      styles.bar,
-                      {
-                        backgroundColor: SILK_COLOR,
-                        height: silkHeight,
-                      },
-                    ]}
-                  />
+                    {/* Raw Silk bar */}
+                    <View
+                      style={[
+                        styles.bar,
+                        {
+                          backgroundColor: SILK_COLOR,
+                          height: silkHeight,
+                        },
+                      ]}
+                    />
+                  </View>
+
+                  <BodyText
+                    size={10}
+                    tone={colors.muted}
+                    style={styles.monthLabel}
+                  >
+                    {monthName}
+                  </BodyText>
                 </View>
-
-                <BodyText
-                  size={10}
-                  tone={colors.muted}
-                  style={styles.monthLabel}
-                >
-                  {monthName}
-                </BodyText>
-              </View>
-            );
-          })}
+              );
+            })}
+          </View>
         </View>
       ) : (
         <View style={styles.emptyChart}>
@@ -238,7 +261,9 @@ function QuickAccessCard({
         </BodyText>
       </View>
 
-      <Ionicons name="chevron-forward" size={20} color={colors.secondary} />
+      <View style={styles.quickArrow}>
+        <Ionicons name="chevron-forward" size={18} color={colors.secondary} />
+      </View>
     </Pressable>
   );
 }
@@ -311,9 +336,19 @@ export default function DashboardScreen() {
       ===================================== */}
 
       <View style={styles.header}>
+        <View style={styles.headerDecoration} pointerEvents="none">
+          <View style={styles.headerHillBack} />
+          <View style={styles.headerHillFront} />
+          <Ionicons
+            name="leaf-outline"
+            size={46}
+            color="#B0CBAA"
+            style={styles.headerDecorLeaf}
+          />
+        </View>
         <View style={styles.headerText}>
           <BodyText size={13} weight="semibold" tone={colors.secondary}>
-            CocoonTrack
+            CocoonTrack · PTRI
           </BodyText>
 
           <BodyText
@@ -326,7 +361,7 @@ export default function DashboardScreen() {
           </BodyText>
 
           <BodyText size={13} tone={colors.muted} style={styles.subtitle}>
-            A clearer view of production and inventory.
+            Production and inventory overview
           </BodyText>
         </View>
 
@@ -375,63 +410,88 @@ export default function DashboardScreen() {
         <>
           {/* Production overview hero */}
           <View style={styles.hero}>
+            {/* Decorative shapes are UI-only; they never affect production totals. */}
+            <View style={styles.heroGlow} pointerEvents="none" />
+            <View style={styles.heroSilkRibbon} pointerEvents="none" />
+            <View style={styles.heroBotanical} pointerEvents="none">
+              <Ionicons name="leaf-outline" size={95} color="#D7EBD1" />
+            </View>
+
             <View style={styles.heroTop}>
-              <View style={styles.heroIcon}>
-                <Ionicons
-                  name="trending-up-outline"
-                  size={25}
-                  color={colors.surface}
-                />
+              <View style={styles.heroHeadingGroup}>
+                <View style={styles.heroIcon}>
+                  <Ionicons
+                    name="stats-chart-outline"
+                    size={23}
+                    color={colors.surface}
+                  />
+                </View>
+                <View style={styles.heroHeadingText}>
+                  <BodyText
+                    size={19}
+                    weight="bold"
+                    tone={colors.surface}
+                    style={styles.heroTitle}
+                  >
+                    Production overview
+                  </BodyText>
+                  <BodyText
+                    size={11}
+                    tone="#DCE9DC"
+                    style={styles.heroDescription}
+                  >
+                    Recorded production for{" "}
+                    {currentMonth?.label ?? "this month"}
+                  </BodyText>
+                </View>
               </View>
 
               <View style={styles.heroPeriod}>
-                <BodyText size={11} weight="semibold" tone="#DCE9DC">
+                <Ionicons name="calendar-outline" size={13} color="#DCE9DC" />
+                <BodyText size={9} weight="semibold" tone="#DCE9DC">
                   THIS MONTH
                 </BodyText>
               </View>
             </View>
 
-            <BodyText
-              size={21}
-              weight="bold"
-              tone={colors.surface}
-              style={styles.heroTitle}
-            >
-              Production at a glance
-            </BodyText>
-
-            <BodyText size={12} tone="#DCE9DC" style={styles.heroDescription}>
-              Recorded production for {currentMonth?.label ?? "this month"}
-            </BodyText>
-
             <View style={styles.heroDivider} />
 
             <View style={styles.heroStats}>
               <View style={styles.heroStatItem}>
-                <BodyText size={11} tone="#DCE9DC">
-                  Cocoon produced
-                </BodyText>
-
+                <View style={styles.heroStatLabelRow}>
+                  <Ionicons name="leaf-outline" size={16} color="#D2E5CA" />
+                  <BodyText size={11} tone="#EAF3E8">
+                    Cocoon produced
+                  </BodyText>
+                </View>
                 <BodyText
-                  size={22}
+                  size={20}
                   weight="bold"
                   tone={colors.surface}
                   style={styles.heroStatValue}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.65}
                 >
                   {formatKg(currentMonth?.cocoonKg ?? 0, 3)}
                 </BodyText>
               </View>
 
               <View style={styles.heroStatItem}>
-                <BodyText size={11} tone="#DCE9DC">
-                  Raw silk produced
-                </BodyText>
-
+                <View style={styles.heroStatLabelRow}>
+                  <Ionicons name="layers-outline" size={16} color="#D2E5CA" />
+                  <BodyText size={11} tone="#EAF3E8">
+                    Raw silk produced
+                  </BodyText>
+                </View>
                 <BodyText
-                  size={22}
+                  size={20}
                   weight="bold"
                   tone={colors.surface}
                   style={styles.heroStatValue}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.65}
                 >
                   {formatKg(currentMonth?.rawSilkKg ?? 0, 3)}
                 </BodyText>
@@ -506,6 +566,9 @@ export default function DashboardScreen() {
                   weight="bold"
                   tone={colors.primary}
                   style={styles.activityValue}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.7}
                 >
                   {formatKg(summary.stockMovements.stockInKg, 3)}
                 </BodyText>
@@ -529,6 +592,9 @@ export default function DashboardScreen() {
                   weight="bold"
                   tone={colors.primary}
                   style={styles.activityValue}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.7}
                 >
                   {formatKg(summary.stockMovements.stockOutKg, 3)}
                 </BodyText>
@@ -566,7 +632,12 @@ export default function DashboardScreen() {
                           styles.recentDivider,
                       ]}
                     >
-                      <View style={styles.recentIcon}>
+                      <View
+                        style={[
+                          styles.recentIcon,
+                          !isIn && styles.recentOutIcon,
+                        ]}
+                      >
                         <Ionicons
                           name={
                             isIn ? "arrow-down-outline" : "arrow-up-outline"
@@ -653,6 +724,42 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    minHeight: 112,
+    paddingTop: 8,
+    paddingBottom: 13,
+    overflow: "hidden",
+  },
+  headerDecoration: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    overflow: "hidden",
+  },
+  headerHillBack: {
+    position: "absolute",
+    width: 220,
+    height: 120,
+    borderRadius: 110,
+    right: -102,
+    bottom: -86,
+    backgroundColor: "#DFEBDD",
+  },
+  headerHillFront: {
+    position: "absolute",
+    width: 180,
+    height: 88,
+    borderRadius: 90,
+    right: 5,
+    bottom: -73,
+    backgroundColor: "#EBF1E5",
+  },
+  headerDecorLeaf: {
+    position: "absolute",
+    right: 35,
+    bottom: -10,
+    opacity: 0.4,
   },
 
   headerText: {
@@ -672,75 +779,140 @@ const styles = StyleSheet.create({
   headerIcon: {
     width: 46,
     height: 46,
-    borderRadius: 15,
-    backgroundColor: colors.primarySoft,
+    borderRadius: 23,
+    backgroundColor: "#EBF3E8",
+    borderWidth: 1,
+    borderColor: "#D6E5D3",
     alignItems: "center",
     justifyContent: "center",
     marginLeft: 10,
+    elevation: 2,
   },
 
   hero: {
-    backgroundColor: colors.primary,
-    borderRadius: radius.large,
-    padding: 20,
-    marginTop: 25,
+    backgroundColor: "#173F29",
+    borderRadius: radius.large + 2,
+    padding: 17,
+    marginTop: 12,
+    overflow: "hidden",
+    elevation: 4,
+    shadowColor: "#1A4B2C",
+    shadowOpacity: 0.14,
+    shadowOffset: { width: 0, height: 5 },
+    shadowRadius: 12,
+  },
+  heroGlow: {
+    position: "absolute",
+    width: 205,
+    height: 205,
+    borderRadius: 103,
+    backgroundColor: "#35694B",
+    right: -115,
+    top: -75,
+    opacity: 0.55,
+  },
+  heroSilkRibbon: {
+    position: "absolute",
+    height: 58,
+    borderRadius: 55,
+    backgroundColor: "#9ABC78",
+    opacity: 0.18,
+    bottom: -45,
+    left: -25,
+    right: -35,
+    transform: [{ rotate: "-3deg" }],
+  },
+  heroBotanical: {
+    position: "absolute",
+    right: -12,
+    bottom: 24,
+    opacity: 0.12,
+    transform: [{ rotate: "-25deg" }],
   },
 
   heroTop: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     justifyContent: "space-between",
+    gap: 8,
+  },
+  heroHeadingGroup: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 9,
+  },
+  heroHeadingText: {
+    flex: 1,
+    minWidth: 0,
   },
 
   heroIcon: {
-    width: 42,
-    height: 42,
+    width: 40,
+    height: 40,
     borderRadius: 13,
-    backgroundColor: "#405B46",
+    backgroundColor: "#42734D",
     justifyContent: "center",
     alignItems: "center",
   },
 
   heroPeriod: {
     borderWidth: 1,
-    borderColor: "#607C67",
-    borderRadius: 8,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
+    borderColor: "#89A68C",
+    borderRadius: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
   },
 
   heroTitle: {
-    marginTop: 19,
+    letterSpacing: -0.45,
+    lineHeight: 24,
   },
 
   heroDescription: {
-    marginTop: 8,
-    lineHeight: 19,
+    marginTop: 5,
+    lineHeight: 16,
   },
 
   heroDivider: {
     height: 1,
-    backgroundColor: "#607C67",
-    marginTop: 21,
-    marginBottom: 18,
+    backgroundColor: "#557963",
+    marginTop: 17,
+    marginBottom: 14,
   },
 
   heroStats: {
     flexDirection: "row",
-    gap: 12,
+    gap: 9,
   },
 
   heroStatItem: {
     flex: 1,
     minWidth: 0,
+    paddingHorizontal: 11,
+    paddingVertical: 13,
+    borderRadius: 15,
+    backgroundColor: "#315F41",
+    borderWidth: 1,
+    borderColor: "#568361",
+  },
+  heroStatLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
   },
 
   heroStatValue: {
-    marginTop: 7,
+    marginTop: 8,
+    letterSpacing: -0.55,
   },
 
   section: {
-    marginTop: 28,
+    marginTop: 25,
   },
 
   inventoryRow: {
@@ -751,40 +923,79 @@ const styles = StyleSheet.create({
   inventoryCard: {
     flex: 1,
     minWidth: 0,
-    padding: 15,
+    padding: 14,
+    borderRadius: 19,
+    borderColor: "#D9E5D8",
+    shadowColor: "#2E5736",
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 1,
   },
 
   inventoryIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
-    backgroundColor: colors.primarySoft,
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    backgroundColor: "#E6F0E2",
     alignItems: "center",
     justifyContent: "center",
   },
 
   inventoryLabel: {
-    marginTop: 13,
+    marginTop: 12,
   },
 
   inventoryValue: {
-    marginVertical: 8,
+    marginVertical: 7,
+    letterSpacing: -0.6,
   },
 
   chartCard: {
     padding: 16,
+    borderRadius: 21,
+    borderColor: "#DCE7DB",
+    shadowColor: "#2E5736",
+    shadowOpacity: 0.06,
+    shadowOffset: { width: 0, height: 3 },
+    shadowRadius: 9,
+    elevation: 1,
   },
 
   chartHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 10,
+  },
+  chartTitleGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flexShrink: 1,
+  },
+  chartHeadingIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: "#E9F2E7",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  chartPeriod: {
+    borderRadius: 9,
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    borderWidth: 1,
+    borderColor: "#D6E4D4",
+    backgroundColor: "#F9FCF8",
   },
 
   legend: {
     flexDirection: "row",
     gap: 16,
     marginTop: 15,
+    marginBottom: 3,
   },
 
   legendItem: {
@@ -799,6 +1010,21 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
 
+  chartFrame: {
+    position: "relative",
+  },
+  chartGrid: {
+    position: "absolute",
+    top: 20,
+    left: 0,
+    right: 0,
+    height: CHART_HEIGHT,
+    justifyContent: "space-between",
+  },
+  chartGridLine: {
+    height: 1,
+    backgroundColor: "#EEF2EC",
+  },
   chart: {
     flexDirection: "row",
     marginTop: 20,
@@ -824,9 +1050,9 @@ const styles = StyleSheet.create({
   },
 
   bar: {
-    width: 15,
-    borderTopLeftRadius: 5,
-    borderTopRightRadius: 5,
+    width: 13,
+    borderTopLeftRadius: 7,
+    borderTopRightRadius: 7,
   },
 
   monthLabel: {
@@ -866,6 +1092,8 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     padding: 15,
+    borderRadius: 19,
+    borderColor: "#DCE7DB",
   },
 
   activityIcon: {
@@ -890,6 +1118,7 @@ const styles = StyleSheet.create({
   recentCard: {
     paddingHorizontal: 15,
     paddingVertical: 3,
+    borderRadius: 19,
   },
 
   recentItem: {
@@ -908,9 +1137,12 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 12,
-    backgroundColor: colors.primarySoft,
+    backgroundColor: "#E5F1E6",
     alignItems: "center",
     justifyContent: "center",
+  },
+  recentOutIcon: {
+    backgroundColor: "#F4ECE4",
   },
 
   recentText: {
@@ -931,9 +1163,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     padding: 15,
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.medium,
-    backgroundColor: colors.surface,
+    borderColor: "#D9E8D7",
+    borderRadius: 18,
+    backgroundColor: "#F9FCF7",
     gap: 11,
   },
 
@@ -944,8 +1176,16 @@ const styles = StyleSheet.create({
   quickIcon: {
     width: 43,
     height: 43,
-    borderRadius: 12,
-    backgroundColor: colors.primarySoft,
+    borderRadius: 13,
+    backgroundColor: "#E2EFE0",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  quickArrow: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "#EAF3E8",
     alignItems: "center",
     justifyContent: "center",
   },

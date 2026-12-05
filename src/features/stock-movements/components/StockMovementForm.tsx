@@ -128,7 +128,7 @@ export default function StockMovementForm({
   const [selectedId, setSelectedId] = useState("");
   const [batchSearch, setBatchSearch] = useState("");
   const [direction, setDirection] = useState<MovementDirection>("IN");
-  const [batchMode, setBatchMode] = useState<"existing" | "new">("existing");
+  const [batchMode, setBatchMode] = useState<"existing" | "new">("new");
   const [newBatchId, setNewBatchId] = useState("");
   const [manualNewBatchId, setManualNewBatchId] = useState(false);
   const [newBatchIdLoading, setNewBatchIdLoading] = useState(false);
@@ -158,6 +158,7 @@ export default function StockMovementForm({
   const [farmersLoading, setFarmersLoading] = useState(isFarmerPurchase);
   const [farmersError, setFarmersError] = useState("");
   const [farmerSearch, setFarmerSearch] = useState("");
+  const [farmerDropdownOpen, setFarmerDropdownOpen] = useState(false);
   const [farmerId, setFarmerId] = useState("");
   const [quickRegisterOpen, setQuickRegisterOpen] = useState(false);
   const [quickName, setQuickName] = useState("");
@@ -242,11 +243,17 @@ export default function StockMovementForm({
   }, [isFarmerPurchase]);
   const activeFarmers = farmers.filter((farmer) => farmer.status === "active");
   const selectedFarmer = activeFarmers.find((farmer) => farmer.id === farmerId);
-  const matchingFarmers = activeFarmers.filter((farmer) =>
-    [farmer.farmerName, farmer.id, farmer.location].some((value) =>
-      value.toLowerCase().includes(farmerSearch.trim().toLowerCase()),
-    ),
-  );
+  // Search by name, unique ID, or location, then display matching names alphabetically.
+  const matchingFarmers = activeFarmers
+    .filter((farmer) =>
+      [farmer.farmerName, farmer.id, farmer.location].some((value) =>
+        value.toLowerCase().includes(farmerSearch.trim().toLowerCase()),
+      ),
+    )
+    .sort(
+      (a, b) =>
+        a.farmerName.localeCompare(b.farmerName) || a.id.localeCompare(b.id),
+    );
   const purchaseTotalKg =
     purchaseLines.reduce((grams, line) => {
       const q = Number(line.quantity);
@@ -293,7 +300,8 @@ export default function StockMovementForm({
     if (duplicate) {
       if (duplicate.status === "active") {
         setFarmerId(duplicate.id);
-        setFarmerSearch(duplicate.farmerName);
+        setFarmerSearch("");
+        setFarmerDropdownOpen(false);
         setQuickRegisterOpen(false);
         setError("");
       } else {
@@ -314,7 +322,8 @@ export default function StockMovementForm({
         location: quickLocation,
       });
       setFarmerId(id);
-      setFarmerSearch(name);
+      setFarmerSearch("");
+      setFarmerDropdownOpen(false);
       setQuickName("");
       setQuickContact("");
       setQuickLocation("");
@@ -688,17 +697,33 @@ export default function StockMovementForm({
   }
   return (
     <View>
-      <SectionHeading
-        title={
-          isFarmerPurchase ? "Record farmer purchase" : "Record stock movement"
-        }
-        caption={
-          isFarmerPurchase
-            ? "Receive purchased cocoons from a registered farmer"
-            : "Record general incoming or outgoing stock"
-        }
-      />
       <Surface style={styles.form}>
+        {/* Production-style form heading. Selection and save logic are unchanged. */}
+        <View style={styles.formIntro}>
+          <View style={styles.formIntroIcon}>
+            <Ionicons
+              name={
+                isFarmerPurchase ? "leaf-outline" : "swap-horizontal-outline"
+              }
+              size={23}
+              color={colors.primary}
+            />
+          </View>
+          <View style={styles.formIntroHeading}>
+            <SectionHeading
+              title={
+                isFarmerPurchase
+                  ? "Record farmer purchase"
+                  : "Record stock movement"
+              }
+              caption={
+                isFarmerPurchase
+                  ? "Receive purchased cocoons from a registered farmer"
+                  : "Record general incoming or outgoing stock"
+              }
+            />
+          </View>
+        </View>
         {/* One unified movement type and Stock-In source selection. */}
         <BodyText
           size={12}
@@ -792,8 +817,8 @@ export default function StockMovementForm({
           <>
             <BodyText size={12} tone={colors.muted} style={styles.movementHint}>
               {direction === "IN"
-                ? "Use General Stock-In for non-purchase receipts. Purchased cocoons must use Farmer Purchase, which automatically creates its linked Stock-In."
-                : "Use Stock-Out for processed, transferred, distributed, or released stock."}
+                ? "For non-purchase receipts. Purchased cocoons: choose Farmer Purchase for linked Stock-In."
+                : "For stock used, processed, transferred, distributed, or released."}
             </BodyText>
             {direction === "IN" && (
               <>
@@ -966,9 +991,8 @@ export default function StockMovementForm({
                   tone={colors.muted}
                   style={styles.newBatchHint}
                 >
-                  Register other incoming stock as a new batch. This creates
-                  both the inventory balance and Stock-In history, without
-                  adding production.
+                  New batch creates Inventory and linked Stock-In, not
+                  Production.
                 </BodyText>
                 <BodyText
                   size={12}
@@ -1092,9 +1116,19 @@ export default function StockMovementForm({
                     </Pressable>
                   ))}
                 </View>
-                {/* NEW: Class and Silkworm Code */}
+                {/* Cocoon-only fields grouped visually like Production Form. */}
                 {newProduct === "Cocoon" && (
-                  <>
+                  <View style={styles.cocoonSection}>
+                    <View style={styles.cocoonSectionHeading}>
+                      <Ionicons
+                        name="leaf-outline"
+                        size={17}
+                        color={colors.secondary}
+                      />
+                      <BodyText size={12} weight="bold" tone={colors.primary}>
+                        Cocoon attributes
+                      </BodyText>
+                    </View>
                     <BodyText
                       size={12}
                       weight="semibold"
@@ -1133,6 +1167,18 @@ export default function StockMovementForm({
                         );
                       })}
                     </View>
+                    {newClassification !== "" && (
+                      <View style={styles.selectionHint}>
+                        <Ionicons
+                          name="checkmark-circle-outline"
+                          size={16}
+                          color={colors.secondary}
+                        />
+                        <BodyText size={11} tone={colors.secondary}>
+                          Selected: Class {newClassification}
+                        </BodyText>
+                      </View>
+                    )}
                     <BodyText
                       size={12}
                       weight="semibold"
@@ -1177,7 +1223,19 @@ export default function StockMovementForm({
                         );
                       })}
                     </ScrollView>
-                  </>
+                    {newSilkwormCode !== "" && (
+                      <View style={styles.selectionHint}>
+                        <Ionicons
+                          name="checkmark-circle-outline"
+                          size={16}
+                          color={colors.secondary}
+                        />
+                        <BodyText size={11} tone={colors.secondary}>
+                          Selected: {newSilkwormCode}
+                        </BodyText>
+                      </View>
+                    )}
+                  </View>
                 )}
                 <BodyText
                   size={12}
@@ -1266,9 +1324,18 @@ export default function StockMovementForm({
         {/* FARMER PURCHASE FIELDS — PRESERVED */}
         {isFarmerPurchase && (
           <View style={styles.purchaseSection}>
-            <BodyText size={14} weight="bold" tone={colors.primary}>
-              Farmer purchase details
-            </BodyText>
+            <View style={styles.purchaseHeadingRow}>
+              <View style={styles.purchaseHeadingIcon}>
+                <Ionicons
+                  name="people-outline"
+                  size={18}
+                  color={colors.primary}
+                />
+              </View>
+              <BodyText size={14} weight="bold" tone={colors.primary}>
+                Farmer purchase details
+              </BodyText>
+            </View>
             <BodyText size={12} tone={colors.muted} style={styles.purchaseHint}>
               Each line creates a new traceable Cocoon batch and linked
               Stock-In. Farmer purchases into existing batches are not enabled
@@ -1282,79 +1349,165 @@ export default function StockMovementForm({
             >
               Select farmer *
             </BodyText>
-            <TextInput
-              style={styles.input}
-              value={farmerSearch}
-              onChangeText={(value) => {
-                setFarmerSearch(value);
-                setFarmerId("");
+            {/* Collapsed picker keeps a large farmer directory off the main form. */}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                selectedFarmer
+                  ? `Change selected farmer ${selectedFarmer.farmerName}`
+                  : "Choose a registered farmer"
+              }
+              accessibilityState={{ expanded: farmerDropdownOpen }}
+              disabled={saving || registering}
+              onPress={() => {
+                setFarmerDropdownOpen((open) => !open);
+                setFarmerSearch("");
+                setError("");
               }}
-              placeholder="Search registered farmer"
-              placeholderTextColor="#9BA79D"
-              editable={!saving && !registering}
-            />
-            {farmersLoading && (
-              <ActivityIndicator
-                color={colors.primary}
-                style={styles.inlineLoading}
+              style={styles.farmerPickerButton}
+            >
+              <View style={styles.farmerPickerText}>
+                <BodyText
+                  size={13}
+                  weight="semibold"
+                  tone={selectedFarmer ? colors.primary : colors.muted}
+                >
+                  {selectedFarmer?.farmerName ?? "Select farmer name"}
+                </BodyText>
+                {selectedFarmer && (
+                  <BodyText
+                    size={10}
+                    tone={colors.muted}
+                    style={styles.farmerPickerCaption}
+                  >
+                    ID: {selectedFarmer.id}
+                  </BodyText>
+                )}
+              </View>
+              <Ionicons
+                name={
+                  farmerDropdownOpen
+                    ? "chevron-up-outline"
+                    : "chevron-down-outline"
+                }
+                size={19}
+                color={colors.secondary}
               />
+            </Pressable>
+
+            {farmerDropdownOpen && (
+              <View style={styles.farmerDropdown}>
+                <View style={styles.farmerDropdownSearch}>
+                  <Ionicons
+                    name="search-outline"
+                    size={18}
+                    color={colors.muted}
+                  />
+                  <TextInput
+                    style={styles.farmerDropdownInput}
+                    value={farmerSearch}
+                    onChangeText={setFarmerSearch}
+                    placeholder="Search name, Farmer ID, or location"
+                    placeholderTextColor="#9BA79D"
+                    autoCorrect={false}
+                    editable={!saving && !registering}
+                  />
+                </View>
+
+                {farmersLoading && (
+                  <ActivityIndicator
+                    color={colors.primary}
+                    style={styles.inlineLoading}
+                  />
+                )}
+                {farmersError !== "" && (
+                  <BodyText
+                    size={12}
+                    tone={colors.danger}
+                    style={styles.farmerDropdownMessage}
+                  >
+                    {farmersError}
+                  </BodyText>
+                )}
+
+                {!farmersLoading && !farmersError && (
+                  <>
+                    <ScrollView
+                      nestedScrollEnabled
+                      keyboardShouldPersistTaps="handled"
+                      style={styles.farmerDropdownList}
+                    >
+                      {matchingFarmers.slice(0, 20).map((farmer) => (
+                        <Pressable
+                          key={farmer.id}
+                          accessibilityRole="button"
+                          accessibilityState={{
+                            selected: farmer.id === farmerId,
+                          }}
+                          disabled={saving || registering}
+                          onPress={() => {
+                            // Keep original unique Farmer ID for purchase and analytics.
+                            setFarmerId(farmer.id);
+                            setFarmerSearch("");
+                            setFarmerDropdownOpen(false);
+                            setError("");
+                          }}
+                          style={[
+                            styles.farmerOption,
+                            farmer.id === farmerId &&
+                              styles.farmerOptionSelected,
+                          ]}
+                        >
+                          <View style={styles.farmerOptionText}>
+                            <BodyText
+                              size={12}
+                              weight="semibold"
+                              tone={colors.primary}
+                            >
+                              {farmer.farmerName}
+                            </BodyText>
+                            <BodyText size={10} tone={colors.muted}>
+                              {farmer.location ? `${farmer.location} · ` : ""}
+                              ID: {farmer.id}
+                            </BodyText>
+                          </View>
+                          {farmer.id === farmerId && (
+                            <Ionicons
+                              name="checkmark-circle-outline"
+                              size={19}
+                              color={colors.secondary}
+                            />
+                          )}
+                        </Pressable>
+                      ))}
+                    </ScrollView>
+                    {matchingFarmers.length === 0 && (
+                      <BodyText
+                        size={12}
+                        tone={colors.muted}
+                        style={styles.farmerDropdownMessage}
+                      >
+                        No matching active farmers. Try another name or ID.
+                      </BodyText>
+                    )}
+                    {matchingFarmers.length > 20 && (
+                      <BodyText
+                        size={11}
+                        tone={colors.muted}
+                        style={styles.farmerDropdownMessage}
+                      >
+                        Showing 20 of {matchingFarmers.length} matches. Type a
+                        name or Farmer ID to narrow the list.
+                      </BodyText>
+                    )}
+                  </>
+                )}
+              </View>
             )}
-            {farmersError !== "" && (
+            {farmersError !== "" && !farmerDropdownOpen && (
               <BodyText size={12} tone={colors.danger}>
                 {farmersError}
               </BodyText>
-            )}
-            {!farmersLoading && !farmersError && (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                style={styles.batchScroll}
-                contentContainerStyle={styles.batchRow}
-              >
-                {matchingFarmers.map((farmer) => (
-                  <Pressable
-                    key={farmer.id}
-                    disabled={saving || registering}
-                    accessibilityRole="button"
-                    accessibilityState={{
-                      selected: farmer.id === farmerId,
-                    }}
-                    onPress={() => {
-                      setFarmerId(farmer.id);
-                      setFarmerSearch(farmer.farmerName);
-                      setError("");
-                    }}
-                    style={[
-                      styles.batchButton,
-                      farmer.id === farmerId && styles.selectedBatch,
-                    ]}
-                  >
-                    <BodyText
-                      size={12}
-                      weight="bold"
-                      tone={
-                        farmer.id === farmerId ? colors.surface : colors.primary
-                      }
-                    >
-                      {farmer.farmerName}
-                    </BodyText>
-                    <BodyText
-                      size={10}
-                      tone={
-                        farmer.id === farmerId ? colors.surface : colors.muted
-                      }
-                    >
-                      {farmer.id.slice(0, 8)}...
-                    </BodyText>
-                  </Pressable>
-                ))}
-                {matchingFarmers.length === 0 && (
-                  <BodyText size={12} tone={colors.muted}>
-                    No matching active farmers
-                  </BodyText>
-                )}
-              </ScrollView>
             )}
             {selectedFarmer && (
               <View style={styles.selectedInfo}>
@@ -1794,96 +1947,156 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 8,
     alignSelf: "flex-start",
-    paddingVertical: 8,
-    marginBottom: 5,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    marginBottom: 3,
+    borderRadius: 9,
+    backgroundColor: "#F2F7F1",
   },
   form: {
-    padding: 18,
+    padding: 16,
+    marginTop: 0,
+    backgroundColor: colors.surface,
+    borderColor: "#DEE7DE",
+    borderRadius: radius.large,
+    shadowColor: colors.primary,
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  // Appearance-only controls shared by Stock-In, Stock-Out, and Farmer Purchase.
+  formIntro: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    marginBottom: 16,
+  },
+  formIntroIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: colors.primarySoft,
+  },
+  formIntroHeading: {
+    flex: 1,
+    minWidth: 0,
+    marginBottom: -13,
+  },
+  formEyebrow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingBottom: 13,
+    marginBottom: 17,
+  },
+  eyebrowRule: {
+    width: 4,
+    height: 17,
+    backgroundColor: "#5B8B61",
+    borderRadius: 4,
   },
   movementHint: {
-    marginTop: -8,
-    marginBottom: 20,
-    lineHeight: 18,
+    marginTop: -2,
+    marginBottom: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    backgroundColor: "#F2F6F0",
+    borderLeftWidth: 3,
+    borderLeftColor: "#A8C5A7",
+    borderRadius: 11,
+    lineHeight: 17,
   },
   batchModeRow: {
     flexDirection: "row",
-    gap: 9,
-    marginBottom: 21,
+    gap: 8,
+    marginBottom: 14,
   },
   batchModeButton: {
     flex: 1,
-    minHeight: 46,
+    minWidth: 0,
+    minHeight: 44,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 8,
-    borderRadius: radius.small,
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
+    paddingHorizontal: 6,
+    borderRadius: 11,
+    backgroundColor: "#FBFCFA",
+    borderColor: "#DAE4D9",
     borderWidth: 1,
   },
   newBatchHint: {
-    marginBottom: 16,
-    lineHeight: 18,
+    marginBottom: 12,
+    lineHeight: 17,
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    backgroundColor: "#F2F7F1",
+    borderRadius: 10,
   },
   newBatchSpacer: {
-    height: 20,
+    height: 12,
   },
   reasonHint: {
     marginTop: 9,
     lineHeight: 17,
   },
   label: {
-    marginBottom: 9,
+    marginBottom: 7,
   },
   directionRow: {
     flexDirection: "row",
-    gap: 9,
-    marginBottom: 22,
+    gap: 8,
+    marginBottom: 14,
   },
   directionButton: {
     flex: 1,
+    minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 7,
-    minHeight: 50,
-    borderRadius: radius.small,
-    backgroundColor: colors.surface,
+    gap: 6,
+    minHeight: 44,
+    borderRadius: 11,
+    backgroundColor: "#FBFCFA",
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: "#DAE4D9",
   },
   activeButton: {
     backgroundColor: colors.primary,
     borderColor: colors.primary,
   },
   input: {
-    minHeight: 50,
+    minHeight: 49,
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.small,
-    backgroundColor: colors.surface,
-    paddingHorizontal: 13,
+    borderColor: "#D7E1D7",
+    borderRadius: 11,
+    backgroundColor: "#FCFDFB",
+    paddingHorizontal: 14,
     color: colors.text,
     fontFamily: fonts.regular,
     fontSize: 13,
   },
   batchScroll: {
-    marginTop: 12,
-    marginBottom: 22,
+    marginTop: 6,
+    marginBottom: 15,
   },
   batchRow: {
     flexDirection: "row",
-    gap: 9,
+    gap: 7,
     paddingRight: 8,
   },
   batchButton: {
-    paddingHorizontal: 15,
-    paddingVertical: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     minWidth: 116,
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.small,
-    backgroundColor: colors.surface,
+    borderColor: "#DCE6DB",
+    borderRadius: 13,
+    backgroundColor: "#FCFDFC",
   },
   selectedBatch: {
     backgroundColor: colors.primary,
@@ -1893,10 +2106,12 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   selectedInfo: {
-    backgroundColor: colors.primarySoft,
-    borderRadius: radius.small,
-    padding: 15,
-    marginBottom: 21,
+    backgroundColor: "#ECF4EB",
+    borderWidth: 1,
+    borderColor: "#D6E7D5",
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 16,
   },
   currentStock: {
     marginVertical: 5,
@@ -1906,17 +2121,19 @@ const styles = StyleSheet.create({
     lineHeight: 17,
   },
   preview: {
-    backgroundColor: colors.primarySoft,
-    borderRadius: radius.small,
-    padding: 14,
+    backgroundColor: "#E7F1E6",
+    borderWidth: 1,
+    borderColor: "#CEDFCA",
+    borderRadius: 16,
+    padding: 12,
     marginTop: 10,
-    marginBottom: 19,
+    marginBottom: 14,
   },
   previewValue: {
     marginTop: 5,
   },
   reasonInput: {
-    height: 90,
+    height: 84,
     paddingTop: 13,
     paddingBottom: 13,
   },
@@ -1934,50 +2151,153 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   saveButton: {
-    height: 53,
+    minHeight: 54,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    marginTop: 22,
+    gap: 9,
+    marginTop: 17,
     backgroundColor: colors.primary,
-    borderRadius: radius.small,
+    borderRadius: 15,
+    shadowColor: colors.primary,
+    shadowOpacity: 0.2,
+    shadowRadius: 7,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 3,
   },
   disabledButton: {
     opacity: 0.6,
   },
   purchaseSection: {
-    marginTop: 2,
+    marginTop: 8,
+    marginBottom: 12,
+    paddingTop: 14,
+    paddingHorizontal: 12,
+    paddingBottom: 14,
+    borderRadius: 14,
+    backgroundColor: "#F2F6F0",
+    borderColor: "#E1E9DF",
+    borderWidth: 1,
+  },
+  purchaseHeadingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+  },
+  purchaseHeadingIcon: {
+    width: 34,
+    height: 34,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#E7F1E6",
+    borderRadius: 11,
   },
   purchaseHint: {
     marginTop: 8,
-    marginBottom: 15,
+    marginBottom: 12,
     lineHeight: 18,
   },
   outlineButton: {
-    minHeight: 46,
-    marginTop: 13,
+    minHeight: 49,
+    marginTop: 14,
     paddingHorizontal: 14,
     borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    borderRadius: radius.small,
+    borderColor: "#CCDCCB",
+    backgroundColor: "#F8FBF7",
+    borderRadius: 13,
     flexDirection: "row",
     gap: 9,
     alignItems: "center",
     justifyContent: "center",
   },
-  quickRegisterCard: {
-    marginTop: 13,
-    padding: 14,
+  farmerPickerButton: {
+    minHeight: 54,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderWidth: 1,
+    borderColor: "#CADBCA",
+    borderRadius: 13,
+    backgroundColor: "#FCFDFC",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  farmerPickerText: {
+    flex: 1,
+  },
+  farmerPickerCaption: {
+    marginTop: 3,
+  },
+  farmerDropdown: {
+    marginTop: 7,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: "#D5E2D4",
+    borderRadius: 14,
+    backgroundColor: colors.surface,
+    shadowColor: "#1D4030",
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  farmerDropdownSearch: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: "#DCE6DB",
+    backgroundColor: "#FAFCF9",
+    borderRadius: 11,
+    gap: 7,
+  },
+  farmerDropdownInput: {
+    flex: 1,
+    height: 44,
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    color: colors.text,
+  },
+  farmerDropdownList: {
+    maxHeight: 238,
+    marginTop: 7,
+  },
+  farmerOption: {
+    minHeight: 57,
+    paddingVertical: 11,
+    paddingHorizontal: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    borderBottomWidth: 1,
+    borderBottomColor: "#E7EEE6",
+    borderRadius: 9,
+    gap: 10,
+  },
+  farmerOptionSelected: {
     backgroundColor: colors.primarySoft,
-    borderRadius: radius.small,
+  },
+  farmerOptionText: {
+    flex: 1,
+    gap: 3,
+  },
+  farmerDropdownMessage: {
+    padding: 10,
+    lineHeight: 18,
+  },
+  quickRegisterCard: {
+    marginTop: 15,
+    padding: 16,
+    backgroundColor: "#F0F7EF",
+    borderWidth: 1,
+    borderColor: "#D9E7D8",
+    borderRadius: 15,
   },
   quickSaveButton: {
     marginTop: 18,
-    height: 46,
+    minHeight: 48,
     backgroundColor: colors.primary,
-    borderRadius: radius.small,
+    borderRadius: 13,
     justifyContent: "center",
     alignItems: "center",
   },
@@ -1985,11 +2305,12 @@ const styles = StyleSheet.create({
     marginVertical: 12,
   },
   purchaseLineCard: {
-    marginTop: 20,
+    marginTop: 16,
     padding: 14,
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.small,
+    borderColor: "#D9E6D7",
+    borderRadius: 15,
+    backgroundColor: "#FBFDFB",
   },
   purchaseLineHeader: {
     flexDirection: "row",
@@ -2003,25 +2324,51 @@ const styles = StyleSheet.create({
   },
   classificationRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 7,
+    gap: 6,
+    marginBottom: 9,
   },
   classificationButton: {
-    minHeight: 40,
-    paddingHorizontal: 12,
+    flex: 1,
+    minWidth: 0,
+    minHeight: 43,
     justifyContent: "center",
     alignItems: "center",
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.small,
+    borderColor: "#D9E2D8",
+    borderRadius: 10,
     backgroundColor: colors.surface,
   },
   codeButton: {
     paddingHorizontal: 13,
-    paddingVertical: 11,
+    minHeight: 43,
+    justifyContent: "center",
+    alignItems: "center",
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.small,
+    borderColor: "#D9E2D8",
+    borderRadius: 10,
     backgroundColor: colors.surface,
+  },
+  cocoonSection: {
+    marginBottom: 14,
+    paddingTop: 12,
+    paddingHorizontal: 12,
+    paddingBottom: 2,
+    borderRadius: 14,
+    backgroundColor: "#F2F6F0",
+    borderColor: "#E1E9DF",
+    borderWidth: 1,
+  },
+  cocoonSectionHeading: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 12,
+  },
+  selectionHint: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: -4,
+    marginBottom: 14,
   },
 });

@@ -3,11 +3,11 @@ import { router, useLocalSearchParams } from "expo-router";
 import { doc, onSnapshot, Timestamp } from "firebase/firestore";
 import { useEffect, useState } from "react";
 import {
-    ActivityIndicator,
-    Pressable,
-    StyleSheet,
-    Text,
-    View,
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
 } from "react-native";
 
 import { BodyText, Page, Surface } from "@/components/ui/kit";
@@ -285,10 +285,10 @@ export default function MovementDetailsScreen() {
 
   const sourceLabel =
     movement.source === "farmer_purchase"
-      ? "Farmer Purchase"
+      ? "From Farmer Purchase"
       : movement.source === "production"
-        ? "Production receipt"
-        : `General Stock-${isStockIn ? "In" : "Out"}`;
+        ? "From Production"
+        : "From Stock Movements";
 
   return (
     <Page>
@@ -367,6 +367,26 @@ export default function MovementDetailsScreen() {
         </BodyText>
       </View>
 
+      {/* Clear trace label for viewers; never changes inventory. */}
+      <Surface style={styles.traceSummary}>
+        <BodyText size={13} weight="bold" tone={colors.primary}>
+          {sourceLabel}
+        </BodyText>
+        <BodyText
+          size={12}
+          tone={colors.secondary}
+          style={styles.traceDescription}
+        >
+          {movement.source === "production"
+            ? "This Stock-In is the audit record of finished production being received into Inventory. It is not an extra stock addition."
+            : movement.source === "farmer_purchase"
+              ? "This Stock-In records cocoons received from a farmer. The farmer purchase and inventory stock are linked."
+              : isStockIn
+                ? "This stock was received through General Stock-In, not through Production or Farmer Purchase."
+                : "This Stock-Out reduced the linked inventory balance. View Inventory for its current quantity."}
+        </BodyText>
+      </Surface>
+
       {/* Transaction information */}
       <BodyText
         size={17}
@@ -387,7 +407,19 @@ export default function MovementDetailsScreen() {
           value={isStockIn ? "Stock-In" : "Stock-Out"}
         />
 
-        <InfoRow label="Source" value={sourceLabel} />
+        <InfoRow label="Record source" value={sourceLabel} />
+        {isStockIn && (
+          <InfoRow
+            label="Stock-In method"
+            value={
+              movement.source === "production"
+                ? "Automatic (linked receipt)"
+                : movement.source === "farmer_purchase"
+                  ? "Linked Farmer Purchase"
+                  : "General Stock-In"
+            }
+          />
+        )}
 
         <InfoRow
           label="Quantity"
@@ -646,6 +678,14 @@ const styles = StyleSheet.create({
   sectionTitle: {
     marginTop: 27,
     marginBottom: 13,
+  },
+  traceSummary: {
+    padding: 16,
+    marginTop: 14,
+  },
+  traceDescription: {
+    marginTop: 7,
+    lineHeight: 19,
   },
   details: {
     paddingHorizontal: 16,

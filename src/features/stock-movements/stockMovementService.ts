@@ -324,6 +324,7 @@ export async function recordNewBatchStockIn(
       product: values.product,
       quantityKg: values.quantityKg,
       storageLocation: values.storageLocation,
+      originalSource: "stock_movements",
 
       isDemo: false,
       createdAt: serverTimestamp(),

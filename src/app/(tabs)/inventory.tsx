@@ -8,8 +8,16 @@ import {
   View,
 } from "react-native";
 
+import { db } from "@/services/firebase/config";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { router } from "expo-router";
+import {
+  collection,
+  onSnapshot,
+  query,
+  Timestamp,
+  where,
+} from "firebase/firestore";
 
 import {
   BodyText,
@@ -22,17 +30,58 @@ import {
 import { useAuth } from "@/features/auth/AuthProvider";
 
 import {
+  inventoryOriginLabel,
   subscribeToInventory,
   subscribeToInventoryAdmin,
   type InventoryProduct,
   type InventoryRecord,
 } from "@/features/inventory/inventoryService";
 
-import { colors, fonts, radius } from "@/theme/tokens";
+import { colors, fonts } from "@/theme/tokens";
 
 type Filter = "All" | InventoryProduct;
 
 const filters: Filter[] = ["All", "Cocoon", "Raw Silk"];
+
+// Display-only filters. Existing inventory records are never modified.
+type StockStatusFilter = "All" | "In stock" | "Out of stock";
+const stockStatusFilters: StockStatusFilter[] = [
+  "All",
+  "In stock",
+  "Out of stock",
+];
+
+// A source is only treated as verified when the earliest linked movement
+// is an incoming receipt that starts the batch at 0 kg. Subsequent
+// Stock-In/Out records cannot change the displayed original source.
+type FirstMovement = {
+  id: string;
+  createdAtMs: number;
+  direction: "IN" | "OUT";
+  previousQuantityKg: number;
+  source: string;
+};
+
+function firstMovementSource(
+  first: FirstMovement | undefined,
+  hasMovements: boolean,
+): string {
+  if (!first) {
+    return hasMovements ? "Source not verified" : "From Inventory (unverified)";
+  }
+
+  if (first.direction === "IN" && first.previousQuantityKg === 0) {
+    if (first.source === "production") return "From Production";
+    if (first.source === "farmer_purchase") return "From Farmer Purchase";
+    if (first.source === "general" || first.source === "") {
+      return "From Stock Movements";
+    }
+  }
+
+  // A batch may have had opening stock before its first recorded movement,
+  // or it may be legacy data with incomplete movement history.
+  return "Original source not verified";
+}
 
 export default function InventoryScreen() {
   const { user } = useAuth();
@@ -45,6 +94,13 @@ export default function InventoryScreen() {
   const [canManage, setCanManage] = useState(false);
   const [keyword, setKeyword] = useState("");
   const [filter, setFilter] = useState<Filter>("All");
+  const [stockStatusFilter, setStockStatusFilter] =
+    useState<StockStatusFilter>("All");
+
+  // UI-only origin labels. No writes to inventory or stockMovements.
+  const [recordSources, setRecordSources] = useState<Record<string, string>>(
+    {},
+  );
 
   // Listen to inventory data.
   useEffect(() => {
@@ -107,9 +163,113 @@ export default function InventoryScreen() {
         item.storageLocation,
       ].some((value) => value.toLowerCase().includes(search));
 
-      return matchesProduct && matchesSearch;
+      const matchesStockStatus =
+        stockStatusFilter === "All" ||
+        (stockStatusFilter === "In stock"
+          ? item.quantityKg > 0
+          : item.quantityKg === 0);
+
+      return matchesProduct && matchesSearch && matchesStockStatus;
     });
-  }, [records, keyword, filter]);
+  }, [records, keyword, filter, stockStatusFilter]);
+
+  // Read only movements associated with the currently visible Inventory cards.
+  // Query up to 10 IDs together to avoid one listener per card. No additional
+  // composite Firestore index is needed for this single-field query.
+  const visibleInventoryIdsKey = useMemo(
+    () =>
+      visibleItems
+        .filter((item) => !item.originalSource)
+        .map((item) => item.id)
+        .sort()
+        .join("|"),
+    [visibleItems],
+  );
+
+  useEffect(() => {
+    if (!visibleInventoryIdsKey) {
+      setRecordSources({});
+      return;
+    }
+
+    const ids = visibleInventoryIdsKey.split("|");
+    const unsubscribers: (() => void)[] = [];
+    let cancelled = false;
+    setRecordSources({});
+
+    for (let start = 0; start < ids.length; start += 10) {
+      const batchIds = ids.slice(start, start + 10);
+      const batchMovements = query(
+        collection(db, "stockMovements"),
+        where("inventoryId", "in", batchIds),
+      );
+
+      const unsubscribe = onSnapshot(
+        batchMovements,
+        (snapshot) => {
+          if (cancelled) return;
+
+          const earliest = new Map<string, FirstMovement>();
+          const movementCounts = new Set<string>();
+
+          snapshot.forEach((document) => {
+            const data = document.data();
+            const inventoryId = data.inventoryId;
+            if (typeof inventoryId !== "string") return;
+            movementCounts.add(inventoryId);
+
+            // Do not guess source when an older record lacks an audit date.
+            if (
+              !(data.createdAt instanceof Timestamp) ||
+              (data.direction !== "IN" && data.direction !== "OUT") ||
+              typeof data.previousQuantityKg !== "number" ||
+              !Number.isFinite(data.previousQuantityKg)
+            )
+              return;
+
+            const candidate: FirstMovement = {
+              id: document.id,
+              createdAtMs: data.createdAt.toMillis(),
+              direction: data.direction,
+              previousQuantityKg: data.previousQuantityKg,
+              source: typeof data.source === "string" ? data.source : "",
+            };
+            const previous = earliest.get(inventoryId);
+            if (
+              !previous ||
+              candidate.createdAtMs < previous.createdAtMs ||
+              (candidate.createdAtMs === previous.createdAtMs &&
+                candidate.id < previous.id)
+            ) {
+              earliest.set(inventoryId, candidate);
+            }
+          });
+
+          const labels: Record<string, string> = {};
+          for (const id of batchIds) {
+            labels[id] = firstMovementSource(
+              earliest.get(id),
+              movementCounts.has(id),
+            );
+          }
+          setRecordSources((current) => ({ ...current, ...labels }));
+        },
+        (firebaseError) => {
+          if (cancelled) return;
+          console.error("Inventory source lookup error:", firebaseError);
+          const unavailable: Record<string, string> = {};
+          for (const id of batchIds) unavailable[id] = "Source unavailable";
+          setRecordSources((current) => ({ ...current, ...unavailable }));
+        },
+      );
+      unsubscribers.push(unsubscribe);
+    }
+
+    return () => {
+      cancelled = true;
+      unsubscribers.forEach((unsubscribe) => unsubscribe());
+    };
+  }, [visibleInventoryIdsKey]);
 
   function openDetails(id: string) {
     router.push({
@@ -126,8 +286,11 @@ export default function InventoryScreen() {
 
   return (
     <Page>
-      {/* Header */}
+      {/* Header — botanical styling; existing content and routes are preserved. */}
       <View style={styles.header}>
+        <View pointerEvents="none" style={styles.headerDecoration}>
+          <Ionicons name="leaf-outline" size={74} color="#DCE9D8" />
+        </View>
         <View style={styles.headerText}>
           <BodyText size={13} weight="semibold" tone={colors.secondary}>
             CocoonTrack
@@ -148,16 +311,26 @@ export default function InventoryScreen() {
         </View>
 
         <View style={styles.headerIcon}>
-          <Ionicons name="cube-outline" size={23} color={colors.primary} />
+          <Ionicons name="cube-outline" size={24} color={colors.primary} />
         </View>
       </View>
 
       {/* Stock overview */}
       <View style={styles.overview}>
-        <SectionHeading
-          title="Stock overview"
-          caption="Available inventory quantities"
-        />
+        <View style={styles.overviewHeading}>
+          <View style={styles.overviewHeadingText}>
+            <SectionHeading
+              title="Stock overview"
+              caption="Available inventory quantities"
+            />
+          </View>
+          <View style={styles.livePill}>
+            <View style={styles.liveDot} />
+            <BodyText size={9} weight="bold" tone={colors.secondary}>
+              LIVE STOCK
+            </BodyText>
+          </View>
+        </View>
 
         <View style={styles.stats}>
           <Surface style={styles.statCard}>
@@ -228,7 +401,7 @@ export default function InventoryScreen() {
         <LabelPill text={`${visibleItems.length} records`} />
       </View>
 
-      {/* Administrator action */}
+      {/* Administrator action — the original permission guard remains. */}
       {canManage && (
         <>
           <Pressable
@@ -244,58 +417,114 @@ export default function InventoryScreen() {
           </Pressable>
 
           {/* Explain the purpose of opening stock */}
-          <BodyText
-            size={12}
-            tone={colors.muted}
-            style={styles.openingStockHint}
-          >
-            For stock already available before being recorded in CocoonTrack.
-            For newly produced goods, use Add Production instead.
-          </BodyText>
+          <View style={styles.openingStockNote}>
+            <Ionicons
+              name="information-circle-outline"
+              size={17}
+              color={colors.secondary}
+            />
+            <BodyText
+              size={11}
+              tone={colors.muted}
+              style={styles.openingStockHint}
+            >
+              For stock already available before being recorded in CocoonTrack.
+              For newly produced goods, use Add Production instead.
+            </BodyText>
+          </View>
         </>
       )}
 
-      {/* Search */}
-      <View style={styles.search}>
-        <Ionicons name="search-outline" size={19} color={colors.muted} />
+      {/* Search and filters — existing filtering logic is unchanged. */}
+      <View style={styles.filterPanel}>
+        <View style={styles.search}>
+          <Ionicons name="search-outline" size={19} color={colors.muted} />
 
-        <TextInput
-          style={styles.searchInput}
-          value={keyword}
-          onChangeText={setKeyword}
-          placeholder="Search batch or location"
-          placeholderTextColor="#9BA79D"
-          autoCorrect={false}
-        />
+          <TextInput
+            style={styles.searchInput}
+            value={keyword}
+            onChangeText={setKeyword}
+            placeholder="Search batch or location"
+            placeholderTextColor="#9BA79D"
+            autoCorrect={false}
+          />
 
-        {keyword.length > 0 && (
-          <Pressable onPress={() => setKeyword("")} hitSlop={8}>
-            <Ionicons name="close-circle" size={19} color={colors.muted} />
-          </Pressable>
-        )}
-      </View>
-
-      {/* Product filters */}
-      <View style={styles.filters}>
-        {filters.map((option) => {
-          const selected = filter === option;
-
-          return (
-            <Pressable
-              key={option}
-              onPress={() => setFilter(option)}
-              style={[styles.filterButton, selected && styles.activeFilter]}
-            >
-              <BodyText
-                size={12}
-                weight="semibold"
-                tone={selected ? colors.surface : colors.secondary}
-              >
-                {option}
-              </BodyText>
+          {keyword.length > 0 && (
+            <Pressable onPress={() => setKeyword("")} hitSlop={8}>
+              <Ionicons name="close-circle" size={19} color={colors.muted} />
             </Pressable>
-          );
-        })}
+          )}
+        </View>
+
+        {/* Product filters */}
+        <BodyText
+          size={11}
+          weight="semibold"
+          tone={colors.secondary}
+          style={styles.productFilterLabel}
+        >
+          Product
+        </BodyText>
+        <View style={styles.filters}>
+          {filters.map((option) => {
+            const selected = filter === option;
+
+            return (
+              <Pressable
+                key={option}
+                onPress={() => setFilter(option)}
+                style={[styles.filterButton, selected && styles.activeFilter]}
+              >
+                <BodyText
+                  size={12}
+                  weight="semibold"
+                  tone={selected ? colors.surface : colors.secondary}
+                >
+                  {option}
+                </BodyText>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {/* Stock availability filter. Combines with product and search filters. */}
+        <BodyText
+          size={12}
+          weight="semibold"
+          tone={colors.text}
+          style={styles.stockFilterLabel}
+        >
+          Stock availability
+        </BodyText>
+
+        <View style={styles.stockFilters}>
+          {stockStatusFilters.map((option) => {
+            const selected = stockStatusFilter === option;
+
+            return (
+              <Pressable
+                key={option}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                onPress={() => setStockStatusFilter(option)}
+                style={[
+                  styles.filterButton,
+                  styles.stockFilterButton,
+                  selected && styles.activeFilter,
+                ]}
+              >
+                <BodyText
+                  size={11}
+                  weight="semibold"
+                  tone={selected ? colors.surface : colors.secondary}
+                  style={styles.stockFilterText}
+                >
+                  {option}
+                </BodyText>
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
 
       {/* Loading */}
@@ -337,9 +566,15 @@ export default function InventoryScreen() {
                 pressed && styles.pressedCard,
               ]}
             >
+              <View pointerEvents="none" style={styles.cardAccent} />
               <View style={styles.cardHeader}>
                 <View style={styles.batchGroup}>
-                  <View style={styles.batchIcon}>
+                  <View
+                    style={[
+                      styles.batchIcon,
+                      item.product === "Raw Silk" && styles.rawSilkIcon,
+                    ]}
+                  >
                     <Ionicons
                       name={
                         item.product === "Cocoon"
@@ -372,6 +607,23 @@ export default function InventoryScreen() {
                   size={19}
                   color={colors.secondary}
                 />
+              </View>
+
+              {/* Original record source; does not change with later movements. */}
+              <View style={styles.sourceRow}>
+                <Ionicons
+                  name="git-branch-outline"
+                  size={15}
+                  color={colors.secondary}
+                />
+                <BodyText size={11} tone={colors.muted}>
+                  Record Source:
+                </BodyText>
+                <BodyText size={11} weight="semibold" tone={colors.primary}>
+                  {item.originalSource
+                    ? inventoryOriginLabel(item.originalSource)
+                    : (recordSources[item.id] ?? "Checking source...")}
+                </BodyText>
               </View>
 
               <View style={styles.divider} />
@@ -444,83 +696,177 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    position: "relative",
+    overflow: "hidden",
+    paddingVertical: 7,
+    minHeight: 98,
+  },
+  headerDecoration: {
+    position: "absolute",
+    top: 2,
+    right: 49,
+    opacity: 0.48,
+    transform: [{ rotate: "-22deg" }],
+  },
+  instituteText: {
+    marginTop: 4,
   },
   headerText: {
     flex: 1,
   },
   title: {
     marginTop: 4,
-    letterSpacing: -0.6,
+    letterSpacing: -0.8,
   },
   subtitle: {
     marginTop: 6,
   },
   headerIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: 15,
-    backgroundColor: colors.primarySoft,
+    width: 48,
+    height: 48,
+    borderRadius: 17,
+    backgroundColor: "#E4EFE2",
+    borderWidth: 1,
+    borderColor: "#CDDDCB",
     alignItems: "center",
     justifyContent: "center",
     marginLeft: 10,
+    shadowColor: "#21372A",
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
   },
   overview: {
-    marginTop: 30,
+    marginTop: 19,
+    padding: 14,
+    paddingBottom: 13,
+    borderRadius: 22,
+    backgroundColor: "#EDF4E9",
+    borderWidth: 1,
+    borderColor: "#DCE8D6",
+  },
+  overviewHeading: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: 4,
+  },
+  overviewHeadingText: {
+    flex: 1,
+  },
+  livePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    marginTop: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: "#C6D9C5",
+    backgroundColor: "#F8FBF6",
+  },
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: "#6C9B58",
   },
   stats: {
     flexDirection: "row",
-    gap: 10,
-    marginBottom: 27,
+    gap: 9,
+    marginBottom: 0,
   },
   statCard: {
     flex: 1,
-    padding: 15,
+    minWidth: 0,
+    padding: 13,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 17,
+    borderColor: "#DDE7DB",
+    shadowColor: "#274C31",
+    shadowOpacity: 0.045,
+    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 8,
+    elevation: 1,
   },
   statIcon: {
-    width: 35,
-    height: 35,
-    borderRadius: 11,
-    backgroundColor: colors.primarySoft,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: "#E5F0E0",
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 12,
+    marginBottom: 11,
   },
   statValue: {
-    marginVertical: 7,
+    marginVertical: 6,
+    letterSpacing: -0.6,
   },
   listHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "flex-start",
+    marginTop: 22,
   },
   listHeading: {
     flex: 1,
     marginRight: 8,
   },
   addButton: {
-    height: 48,
-    borderRadius: radius.small,
+    height: 50,
+    borderRadius: 13,
     backgroundColor: colors.primary,
     flexDirection: "row",
-    gap: 8,
+    gap: 9,
     alignItems: "center",
     justifyContent: "center",
+    shadowColor: colors.primary,
+    shadowOpacity: 0.13,
+    shadowRadius: 9,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 3,
+  },
+  openingStockNote: {
+    marginTop: 10,
+    marginBottom: 13,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    backgroundColor: "#F1F5ED",
+    borderRadius: 12,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
   },
   openingStockHint: {
-    marginTop: 9,
+    flex: 1,
+    lineHeight: 17,
+  },
+  filterPanel: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E0E8DE",
+    borderRadius: 18,
+    paddingHorizontal: 12,
+    paddingTop: 12,
+    paddingBottom: 0,
     marginBottom: 15,
-    lineHeight: 18,
+  },
+  productFilterLabel: {
+    marginTop: 12,
+    marginBottom: 0,
   },
   search: {
     flexDirection: "row",
     gap: 10,
     alignItems: "center",
-    height: 52,
-    backgroundColor: colors.surface,
-    borderRadius: radius.small,
+    height: 48,
+    backgroundColor: "#F9FBF9",
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 14,
+    borderColor: "#DCE6DC",
+    paddingHorizontal: 12,
   },
   searchInput: {
     flex: 1,
@@ -532,30 +878,71 @@ const styles = StyleSheet.create({
   filters: {
     flexDirection: "row",
     gap: 8,
-    marginTop: 12,
-    marginBottom: 19,
+    marginTop: 8,
+    marginBottom: 12,
+  },
+  stockFilterLabel: {
+    marginTop: 2,
+    marginBottom: 8,
+  },
+  stockFilters: {
+    flexDirection: "row",
+    gap: 7,
+    marginBottom: 13,
+  },
+  stockFilterButton: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 39,
+    paddingHorizontal: 5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stockFilterText: {
+    textAlign: "center",
   },
   filterButton: {
-    paddingHorizontal: 17,
-    paddingVertical: 10,
-    borderRadius: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 11,
     borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
+    borderColor: "#DBE6DA",
+    backgroundColor: "#F9FBF8",
   },
   activeFilter: {
     backgroundColor: colors.primary,
     borderColor: colors.primary,
+    shadowColor: colors.primary,
+    shadowOpacity: 0.1,
+    shadowRadius: 5,
+    elevation: 1,
   },
   records: {
-    gap: 11,
+    gap: 12,
   },
   card: {
+    position: "relative",
+    overflow: "hidden",
     padding: 16,
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.medium,
+    borderColor: "#DEE7DE",
+    borderRadius: 17,
     backgroundColor: colors.surface,
+    shadowColor: colors.primary,
+    shadowOpacity: 0.06,
+    shadowOffset: { width: 0, height: 3 },
+    shadowRadius: 9,
+    elevation: 2,
+  },
+  cardAccent: {
+    position: "absolute",
+    top: 15,
+    bottom: 15,
+    left: 0,
+    width: 3,
+    borderTopRightRadius: 3,
+    borderBottomRightRadius: 3,
+    backgroundColor: "#86A787",
   },
   pressedCard: {
     opacity: 0.8,
@@ -574,17 +961,28 @@ const styles = StyleSheet.create({
     width: 43,
     height: 43,
     borderRadius: 12,
-    backgroundColor: colors.primarySoft,
+    backgroundColor: "#EAF2E5",
     alignItems: "center",
     justifyContent: "center",
+  },
+  rawSilkIcon: {
+    backgroundColor: "#E5EEE9",
   },
   productText: {
     marginTop: 3,
   },
   divider: {
     height: 1,
-    backgroundColor: colors.border,
-    marginVertical: 15,
+    backgroundColor: "#E9EFE8",
+    marginVertical: 13,
+  },
+  sourceRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 13,
+    paddingTop: 10,
   },
   cardBottom: {
     flexDirection: "row",
@@ -602,7 +1000,7 @@ const styles = StyleSheet.create({
     marginTop: 7,
   },
   updated: {
-    marginTop: 14,
+    marginTop: 13,
   },
   stateBox: {
     padding: 28,
