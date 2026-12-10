@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   ActivityIndicator,
+  AppState,
   Pressable,
   StyleSheet,
   TextInput,
@@ -10,7 +11,7 @@ import {
 
 import { db } from "@/services/firebase/config";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import {
   collection,
   onSnapshot,
@@ -50,6 +51,19 @@ const stockStatusFilters: StockStatusFilter[] = [
   "In stock",
   "Out of stock",
 ];
+
+// Same Philippine calendar month as Records Archive. Never use lastUpdated.
+function inventoryMonthKey(ms: number | undefined): string {
+  if (ms === undefined || !Number.isFinite(ms) || ms <= 0) {
+    return "undated";
+  }
+
+  return new Date(ms + 8 * 60 * 60 * 1000).toISOString().slice(0, 7);
+}
+
+function currentPhilippineMonth(): string {
+  return inventoryMonthKey(Date.now());
+}
 
 // A source is only treated as verified when the earliest linked movement
 // is an incoming receipt that starts the batch at 0 kg. Subsequent
@@ -97,10 +111,39 @@ export default function InventoryScreen() {
   const [stockStatusFilter, setStockStatusFilter] =
     useState<StockStatusFilter>("All");
 
+  const [currentMonth, setCurrentMonth] = useState(currentPhilippineMonth);
+
+  const [showAllAvailable, setShowAllAvailable] = useState(false);
+
   // UI-only origin labels. No writes to inventory or stockMovements.
   const [recordSources, setRecordSources] = useState<Record<string, string>>(
     {},
   );
+
+  // Refresh on focus, app resume, and while the screen remains open.
+  useFocusEffect(
+    useCallback(() => {
+      const refreshMonth = () => setCurrentMonth(currentPhilippineMonth());
+
+      refreshMonth();
+
+      const timer = setInterval(refreshMonth, 30_000);
+
+      const subscription = AppState.addEventListener("change", (state) => {
+        if (state === "active") refreshMonth();
+      });
+
+      return () => {
+        clearInterval(timer);
+        subscription.remove();
+      };
+    }, []),
+  );
+
+  // Return to the monthly list when a new month begins.
+  useEffect(() => {
+    setShowAllAvailable(false);
+  }, [currentMonth]);
 
   // Listen to inventory data.
   useEffect(() => {
@@ -138,6 +181,7 @@ export default function InventoryScreen() {
   }, [user?.uid]);
 
   // Calculate stock totals.
+  // Always include all inventory records, regardless of registration month.
   const totals = useMemo(() => {
     const totalFor = (product: InventoryProduct) =>
       records
@@ -150,11 +194,31 @@ export default function InventoryScreen() {
     };
   }, [records]);
 
+  const monthLabel = new Date(
+    `${currentMonth}-01T00:00:00Z`,
+  ).toLocaleDateString("en-PH", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
+  // Default list is based on registration month. All available stock is an
+  // explicit alternative view; neither view changes records or stock totals.
+  const scopedItems = useMemo(
+    () =>
+      records.filter((item) =>
+        showAllAvailable
+          ? item.quantityKg > 0
+          : inventoryMonthKey(item.createdAtMillis) === currentMonth,
+      ),
+    [records, currentMonth, showAllAvailable],
+  );
+
   // Filter records.
   const visibleItems = useMemo(() => {
     const search = keyword.trim().toLowerCase();
 
-    return records.filter((item) => {
+    return scopedItems.filter((item) => {
       const matchesProduct = filter === "All" || item.product === filter;
 
       const matchesSearch = [
@@ -164,6 +228,7 @@ export default function InventoryScreen() {
       ].some((value) => value.toLowerCase().includes(search));
 
       const matchesStockStatus =
+        showAllAvailable ||
         stockStatusFilter === "All" ||
         (stockStatusFilter === "In stock"
           ? item.quantityKg > 0
@@ -171,7 +236,7 @@ export default function InventoryScreen() {
 
       return matchesProduct && matchesSearch && matchesStockStatus;
     });
-  }, [records, keyword, filter, stockStatusFilter]);
+  }, [scopedItems, keyword, filter, stockStatusFilter, showAllAvailable]);
 
   // Read only movements associated with the currently visible Inventory cards.
   // Query up to 10 IDs together to avoid one listener per card. No additional
@@ -321,7 +386,7 @@ export default function InventoryScreen() {
           <View style={styles.overviewHeadingText}>
             <SectionHeading
               title="Stock overview"
-              caption="Available inventory quantities"
+              caption="Available stock from all months"
             />
           </View>
           <View style={styles.livePill}>
@@ -393,8 +458,12 @@ export default function InventoryScreen() {
       <View style={styles.listHeader}>
         <View style={styles.listHeading}>
           <SectionHeading
-            title="Inventory records"
-            caption="Search and filter by product or batch"
+            title={showAllAvailable ? "Available stock" : "Inventory records"}
+            caption={
+              showAllAvailable
+                ? "All months · In stock only"
+                : `Current month · ${monthLabel}`
+            }
           />
         </View>
 
@@ -435,7 +504,41 @@ export default function InventoryScreen() {
         </>
       )}
 
-      {/* Search and filters — existing filtering logic is unchanged. */}
+      {/* Separate operational stock view and centralized registration history. */}
+      <View style={styles.scopeActions}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: showAllAvailable }}
+          onPress={() => setShowAllAvailable((value) => !value)}
+          style={styles.scopeButton}
+        >
+          <Ionicons
+            name={showAllAvailable ? "calendar-outline" : "cube-outline"}
+            size={18}
+            color={colors.primary}
+          />
+
+          <BodyText size={12} weight="semibold" tone={colors.primary}>
+            {showAllAvailable
+              ? "Back to this month"
+              : "View all available stock"}
+          </BodyText>
+        </Pressable>
+
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => router.push("/archive")}
+          style={styles.scopeButton}
+        >
+          <Ionicons name="archive-outline" size={18} color={colors.primary} />
+
+          <BodyText size={12} weight="semibold" tone={colors.primary}>
+            View older records
+          </BodyText>
+        </Pressable>
+      </View>
+
+      {/* Search and filters — existing filters apply to the selected view. */}
       <View style={styles.filterPanel}>
         <View style={styles.search}>
           <Ionicons name="search-outline" size={19} color={colors.muted} />
@@ -487,44 +590,48 @@ export default function InventoryScreen() {
           })}
         </View>
 
-        {/* Stock availability filter. Combines with product and search filters. */}
-        <BodyText
-          size={12}
-          weight="semibold"
-          tone={colors.text}
-          style={styles.stockFilterLabel}
-        >
-          Stock availability
-        </BodyText>
+        {!showAllAvailable && (
+          <>
+            {/* Stock availability filter. Combines with product and search filters. */}
+            <BodyText
+              size={12}
+              weight="semibold"
+              tone={colors.text}
+              style={styles.stockFilterLabel}
+            >
+              Stock availability
+            </BodyText>
 
-        <View style={styles.stockFilters}>
-          {stockStatusFilters.map((option) => {
-            const selected = stockStatusFilter === option;
+            <View style={styles.stockFilters}>
+              {stockStatusFilters.map((option) => {
+                const selected = stockStatusFilter === option;
 
-            return (
-              <Pressable
-                key={option}
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                onPress={() => setStockStatusFilter(option)}
-                style={[
-                  styles.filterButton,
-                  styles.stockFilterButton,
-                  selected && styles.activeFilter,
-                ]}
-              >
-                <BodyText
-                  size={11}
-                  weight="semibold"
-                  tone={selected ? colors.surface : colors.secondary}
-                  style={styles.stockFilterText}
-                >
-                  {option}
-                </BodyText>
-              </Pressable>
-            );
-          })}
-        </View>
+                return (
+                  <Pressable
+                    key={option}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => setStockStatusFilter(option)}
+                    style={[
+                      styles.filterButton,
+                      styles.stockFilterButton,
+                      selected && styles.activeFilter,
+                    ]}
+                  >
+                    <BodyText
+                      size={11}
+                      weight="semibold"
+                      tone={selected ? colors.surface : colors.secondary}
+                      style={styles.stockFilterText}
+                    >
+                      {option}
+                    </BodyText>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </>
+        )}
       </View>
 
       {/* Loading */}
@@ -662,6 +769,21 @@ export default function InventoryScreen() {
               </View>
 
               <BodyText size={11} tone={colors.muted} style={styles.updated}>
+                Registered:{" "}
+                {inventoryMonthKey(item.createdAtMillis) === "undated"
+                  ? "Date unavailable"
+                  : new Date(item.createdAtMillis!).toLocaleDateString(
+                      "en-PH",
+                      {
+                        timeZone: "Asia/Manila",
+                        year: "numeric",
+                        month: "short",
+                        day: "numeric",
+                      },
+                    )}
+              </BodyText>
+
+              <BodyText size={11} tone={colors.muted} style={styles.updated}>
                 Updated {item.lastUpdated}
               </BodyText>
             </Pressable>
@@ -681,7 +803,11 @@ export default function InventoryScreen() {
                 tone={colors.primary}
                 style={styles.stateText}
               >
-                No inventory records found
+                {scopedItems.length === 0
+                  ? showAllAvailable
+                    ? "No available stock"
+                    : "No inventory records this month"
+                  : "No matching inventory records"}
               </BodyText>
             </Surface>
           )}
@@ -843,6 +969,25 @@ const styles = StyleSheet.create({
     flex: 1,
     lineHeight: 17,
   },
+
+  // Monthly records and operational stock navigation.
+  scopeActions: {
+    gap: 8,
+    marginBottom: 13,
+  },
+  scopeButton: {
+    minHeight: 46,
+    borderWidth: 1,
+    borderColor: "#D2E3D0",
+    borderRadius: 12,
+    backgroundColor: "#F1F7EF",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingHorizontal: 10,
+  },
+
   filterPanel: {
     backgroundColor: "#FFFFFF",
     borderWidth: 1,

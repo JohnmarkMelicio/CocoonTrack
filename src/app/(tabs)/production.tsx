@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   ActivityIndicator,
+  AppState,
   Pressable,
   StyleSheet,
   TextInput,
@@ -9,7 +10,7 @@ import {
 } from "react-native";
 
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 
 import {
   BodyText,
@@ -32,6 +33,19 @@ import { colors, radius } from "@/theme/tokens";
 
 type Filter = "All" | "Cocoon" | "Raw Silk";
 
+// productionDate is already a Philippine calendar date from productionService.
+// Match the same date grouping used by Records Archive.
+function productionMonthKey(value: string): string {
+  const match = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.exec(
+    value.trim(),
+  );
+  return match ? `${match[1]}-${match[2]}` : "undated";
+}
+
+function currentPhilippineMonth(): string {
+  return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 7);
+}
+
 export default function ProductionScreen() {
   const { user } = useAuth();
 
@@ -43,6 +57,29 @@ export default function ProductionScreen() {
 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("All");
+  const [currentMonth, setCurrentMonth] = useState(currentPhilippineMonth);
+  const [showOtherPending, setShowOtherPending] = useState(false);
+
+  // Refresh on focus, app resume, and while this screen remains open.
+  useFocusEffect(
+    useCallback(() => {
+      const refreshMonth = () => setCurrentMonth(currentPhilippineMonth());
+      refreshMonth();
+      const timer = setInterval(refreshMonth, 30_000);
+      const subscription = AppState.addEventListener("change", (state) => {
+        if (state === "active") refreshMonth();
+      });
+      return () => {
+        clearInterval(timer);
+        subscription.remove();
+      };
+    }, []),
+  );
+
+  // Return to current-month records when the Philippine month changes.
+  useEffect(() => {
+    setShowOtherPending(false);
+  }, [currentMonth]);
 
   useEffect(() => {
     return subscribeToProductionRecords(
@@ -68,9 +105,40 @@ export default function ProductionScreen() {
     return subscribeToInventoryAdmin(user.uid, setIsAdmin);
   }, [user?.uid]);
 
+  const monthLabel = new Date(
+    `${currentMonth}-01T00:00:00Z`,
+  ).toLocaleDateString("en-PH", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
+  const monthlyRecords = useMemo(
+    () =>
+      records.filter(
+        (item) => productionMonthKey(item.productionDate) === currentMonth,
+      ),
+    [records, currentMonth],
+  );
+
+  // Operational exception: pending receipts outside the current month
+  // remain reachable through the original production details route.
+  const otherPending = useMemo(
+    () =>
+      records.filter(
+        (item) =>
+          item.status === "pending" &&
+          productionMonthKey(item.productionDate) !== currentMonth,
+      ),
+    [records, currentMonth],
+  );
+
+  const scopedRecords = showOtherPending ? otherPending : monthlyRecords;
+
+  // Monthly recorded production, including pending and legacy records as before.
   const totals = useMemo(() => {
     function total(product: "Cocoon" | "Raw Silk") {
-      return records
+      return monthlyRecords
         .filter((item) => item.product === product)
         .reduce((sum, item) => sum + item.quantityProducedKg, 0);
     }
@@ -79,12 +147,12 @@ export default function ProductionScreen() {
       cocoon: total("Cocoon"),
       rawSilk: total("Raw Silk"),
     };
-  }, [records]);
+  }, [monthlyRecords]);
 
   const visible = useMemo(() => {
     const keyword = search.trim().toLowerCase();
 
-    return records.filter((item) => {
+    return scopedRecords.filter((item) => {
       const matchesProduct = filter === "All" || item.product === filter;
 
       const matchesSearch = [
@@ -97,7 +165,7 @@ export default function ProductionScreen() {
 
       return matchesProduct && matchesSearch;
     });
-  }, [records, search, filter]);
+  }, [scopedRecords, search, filter]);
 
   function statusText(item: ProductionRecord) {
     if (item.status === "pending") {
@@ -149,10 +217,7 @@ export default function ProductionScreen() {
       <View style={styles.overview}>
         <View style={styles.overviewHeading}>
           <View style={styles.overviewHeadingText}>
-            <SectionHeading
-              title="Production overview"
-              caption="Total recorded production"
-            />
+            <SectionHeading title="Production overview" caption={monthLabel} />
           </View>
           <View style={styles.overviewPill}>
             <Ionicons
@@ -161,7 +226,7 @@ export default function ProductionScreen() {
               color={colors.secondary}
             />
             <BodyText size={9} weight="bold" tone={colors.secondary}>
-              ALL TIME
+              THIS MONTH
             </BodyText>
           </View>
         </View>
@@ -228,8 +293,12 @@ export default function ProductionScreen() {
       <View style={styles.listHeader}>
         <View style={styles.listHeading}>
           <SectionHeading
-            title="Production records"
-            caption="Recorded production activities"
+            title={showOtherPending ? "Pending receipts" : "Production records"}
+            caption={
+              showOtherPending
+                ? "Outside the current month"
+                : `Current month · ${monthLabel}`
+            }
           />
         </View>
 
@@ -258,6 +327,53 @@ export default function ProductionScreen() {
             </BodyText>
           </Pressable>
         )}
+      </View>
+
+      <View style={styles.scopeActions}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => router.push("/archive")}
+          style={styles.scopeButton}
+        >
+          <Ionicons name="archive-outline" size={18} color={colors.primary} />
+          <BodyText size={12} weight="semibold" tone={colors.primary}>
+            View older records
+          </BodyText>
+        </Pressable>
+
+        {!loading &&
+          !error &&
+          (otherPending.length > 0 || showOtherPending) && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected: showOtherPending }}
+              onPress={() => setShowOtherPending((value) => !value)}
+              style={[styles.scopeButton, styles.pendingAction]}
+            >
+              <Ionicons
+                name={showOtherPending ? "calendar-outline" : "time-outline"}
+                size={18}
+                color={colors.primary}
+              />
+              <View style={styles.pendingActionText}>
+                <BodyText size={12} weight="semibold" tone={colors.primary}>
+                  {showOtherPending
+                    ? "Back to this month"
+                    : "Pending receipts outside this month"}
+                </BodyText>
+                {!showOtherPending && (
+                  <BodyText size={11} tone={colors.muted}>
+                    {otherPending.length} awaiting confirmation
+                  </BodyText>
+                )}
+              </View>
+              <Ionicons
+                name="chevron-forward"
+                size={17}
+                color={colors.secondary}
+              />
+            </Pressable>
+          )}
       </View>
 
       {/* Existing search and product filters, grouped visually. */}
@@ -475,7 +591,11 @@ export default function ProductionScreen() {
               />
 
               <BodyText size={13} tone={colors.muted}>
-                No production records found.
+                {scopedRecords.length === 0
+                  ? showOtherPending
+                    ? "No pending receipts outside this month."
+                    : "No production records this month."
+                  : "No matching production records."}
               </BodyText>
             </Surface>
           )}
@@ -522,8 +642,8 @@ const styles = StyleSheet.create({
     marginLeft: 10,
     shadowColor: colors.primary,
     shadowOpacity: 0.08,
-    shadowOffset: { width: 0, height: 3 },
     shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
     elevation: 2,
   },
   overview: {
@@ -630,14 +750,40 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
     shadowColor: colors.primary,
     shadowOpacity: 0.13,
-    shadowOffset: { width: 0, height: 4 },
     shadowRadius: 9,
+    shadowOffset: { width: 0, height: 4 },
     elevation: 3,
   },
   outlineAction: {
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
+  },
+  scopeActions: {
+    gap: 8,
+    marginBottom: 13,
+  },
+  scopeButton: {
+    minHeight: 46,
+    borderWidth: 1,
+    borderColor: "#D2E3D0",
+    borderRadius: 12,
+    backgroundColor: "#F1F7EF",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  pendingAction: {
+    backgroundColor: "#FFF5E7",
+    borderColor: "#F2DFBF",
+  },
+  pendingActionText: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
   },
   filterPanel: {
     paddingHorizontal: 12,
@@ -679,10 +825,10 @@ const styles = StyleSheet.create({
   filter: {
     paddingHorizontal: 16,
     paddingVertical: 9,
+    borderRadius: 11,
     borderWidth: 1,
     borderColor: "#DBE6DA",
     backgroundColor: "#F9FBF8",
-    borderRadius: 11,
   },
   activeFilter: {
     backgroundColor: colors.primary,

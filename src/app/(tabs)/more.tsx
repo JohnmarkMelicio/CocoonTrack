@@ -353,33 +353,20 @@ export default function MoreScreen() {
       </View>
 
       <Surface style={styles.menuCard}>
-        <MenuItem
-          title="Inventory management"
-          subtitle="View available cocoon and raw silk stock"
-          icon="cube-outline"
-          onPress={() => router.push("/(tabs)/inventory")}
-        />
-
-        <MenuItem
-          title="Production records"
-          subtitle="Monitor recorded production activities"
-          icon="stats-chart-outline"
-          onPress={() => router.push("/(tabs)/production")}
-        />
-
-        <MenuItem
-          title="Stock movements"
-          subtitle="View stock-in and stock-out transactions"
-          icon="swap-horizontal-outline"
-          onPress={() => router.push("/(tabs)/movements")}
-        />
-
         {/* FARMER MANAGEMENT - NEW */}
         <MenuItem
           title="Farmer management"
           subtitle="View registered farmers and supplier details"
           icon="people-circle-outline"
           onPress={() => router.push("/farmers")}
+        />
+
+        {/* Centralized, read-only monthly history. No duplicate module links. */}
+        <MenuItem
+          title="Records Archive"
+          subtitle="Browse previous months of transactions and production"
+          icon="archive-outline"
+          onPress={() => router.push("/archive")}
         />
 
         <MenuItem

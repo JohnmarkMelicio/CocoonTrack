@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   ActivityIndicator,
+  AppState,
   Pressable,
   StyleSheet,
   TextInput,
@@ -9,7 +10,7 @@ import {
 } from "react-native";
 
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { collection, onSnapshot, Timestamp } from "firebase/firestore";
 
 import { BodyText, Page, SectionHeading, Surface } from "@/components/ui/kit";
@@ -29,6 +30,16 @@ import { colors, fonts } from "@/theme/tokens";
 
 type ProductFilter = "All" | "Cocoon" | "Raw Silk";
 type DirectionFilter = "All" | "IN" | "OUT";
+
+// Use the same Philippine calendar month as Records Archive.
+function movementMonthKey(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "undated";
+  return new Date(ms + 8 * 60 * 60 * 1000).toISOString().slice(0, 7);
+}
+
+function currentPhilippineMonth(): string {
+  return movementMonthKey(Date.now());
+}
 
 // Extend the list view's existing movement type; do not modify transaction services.
 // Older stock movement documents may not have explicit source metadata.
@@ -75,7 +86,9 @@ function mapMovementForList(
     newQuantityKg: data.newQuantityKg,
     reason: data.reason,
     performedBy: data.performedBy,
-    createdAt: date ? date.toLocaleString("en-PH") : "Pending",
+    createdAt: date
+      ? date.toLocaleString("en-PH", { timeZone: "Asia/Manila" })
+      : "Pending",
     createdAtMillis: date?.getTime() ?? 0,
     source:
       data.source === "production" ||
@@ -115,8 +128,10 @@ export default function MovementsScreen() {
   const [productFilter, setProductFilter] = useState<ProductFilter>("All");
   const [directionFilter, setDirectionFilter] =
     useState<DirectionFilter>("All");
+
   // Initially show ten matching movements; permit viewing the remaining history.
   const [visibleCount, setVisibleCount] = useState(10);
+  const [currentMonth, setCurrentMonth] = useState(currentPhilippineMonth);
 
   const [inventoryLoading, setInventoryLoading] = useState(true);
   const [movementsLoading, setMovementsLoading] = useState(true);
@@ -125,6 +140,22 @@ export default function MovementsScreen() {
   const [canManage, setCanManage] = useState(false);
   const [inventoryError, setInventoryError] = useState("");
   const [movementError, setMovementError] = useState("");
+
+  // Refresh on focus, app resume, and while this screen remains open.
+  useFocusEffect(
+    useCallback(() => {
+      const refreshMonth = () => setCurrentMonth(currentPhilippineMonth());
+      refreshMonth();
+      const timer = setInterval(refreshMonth, 30_000);
+      const subscription = AppState.addEventListener("change", (state) => {
+        if (state === "active") refreshMonth();
+      });
+      return () => {
+        clearInterval(timer);
+        subscription.remove();
+      };
+    }, []),
+  );
 
   // Existing real-time inventory subscription.
   useEffect(() => {
@@ -195,14 +226,32 @@ export default function MovementsScreen() {
   // A new filter starts from the first page of matching results.
   useEffect(() => {
     setVisibleCount(10);
-  }, [search, productFilter, directionFilter]);
+  }, [search, productFilter, directionFilter, currentMonth]);
 
-  // Filter all available records BEFORE displaying the next batch of cards.
+  const monthLabel = new Date(
+    `${currentMonth}-01T00:00:00Z`,
+  ).toLocaleDateString("en-PH", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
+  // Display-only filtering. The original subscription retains all movements.
+  const currentMonthMovements = useMemo(
+    () =>
+      movements.filter(
+        (movement) =>
+          movementMonthKey(movement.createdAtMillis) === currentMonth,
+      ),
+    [movements, currentMonth],
+  );
+
+  // Filter current-month records BEFORE displaying the next batch of cards.
   // Keep the newest transaction at the top, regardless of when it was viewed.
   const visibleMovements = useMemo(() => {
     const keyword = search.trim().toLowerCase();
 
-    return movements
+    return currentMonthMovements
       .filter((movement) => {
         const matchesProduct =
           productFilter === "All" || movement.product === productFilter;
@@ -221,7 +270,7 @@ export default function MovementsScreen() {
         (a, b) =>
           b.createdAtMillis - a.createdAtMillis || a.id.localeCompare(b.id),
       );
-  }, [movements, search, productFilter, directionFilter]);
+  }, [currentMonthMovements, search, productFilter, directionFilter]);
 
   return (
     <Page>
@@ -335,13 +384,13 @@ export default function MovementsScreen() {
         </Surface>
       )}
 
-      {/* Keep transaction history on the main Movements screen. */}
+      {/* Keep current-month transaction history on the main Movements screen. */}
       <View style={styles.historySection}>
         <View style={styles.historyHeader}>
           <View style={styles.historyHeadingText}>
             <SectionHeading
               title="Movement history"
-              caption="Search and filter transactions · newest first"
+              caption={`Current month · ${monthLabel}`}
             />
           </View>
           <View style={styles.newestPill}>
@@ -351,6 +400,17 @@ export default function MovementsScreen() {
             </BodyText>
           </View>
         </View>
+
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => router.push("/archive")}
+          style={styles.archiveButton}
+        >
+          <Ionicons name="archive-outline" size={18} color={colors.primary} />
+          <BodyText size={12} weight="semibold" tone={colors.primary}>
+            View older records
+          </BodyText>
+        </Pressable>
 
         {/* Search and filters are display-only. They never modify a transaction. */}
         <View style={styles.filterPanel}>
@@ -472,8 +532,8 @@ export default function MovementsScreen() {
                 tone={colors.primary}
                 style={styles.emptyTitle}
               >
-                {movements.length === 0
-                  ? "No transactions yet"
+                {currentMonthMovements.length === 0
+                  ? "No transactions this month"
                   : "No matching transactions"}
               </BodyText>
 
@@ -482,8 +542,8 @@ export default function MovementsScreen() {
                 tone={colors.muted}
                 style={styles.emptyDescription}
               >
-                {movements.length === 0
-                  ? "Recorded stock movements will appear here."
+                {currentMonthMovements.length === 0
+                  ? "This month's transactions will appear here. View older records in Records Archive."
                   : "Try another search or filter."}
               </BodyText>
             </Surface>
@@ -737,6 +797,19 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     paddingHorizontal: 8,
     paddingVertical: 6,
+  },
+  archiveButton: {
+    minHeight: 46,
+    marginBottom: 13,
+    borderWidth: 1,
+    borderColor: "#D2E3D0",
+    borderRadius: 12,
+    backgroundColor: "#F1F7EF",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingHorizontal: 12,
   },
   filterPanel: {
     paddingHorizontal: 12,

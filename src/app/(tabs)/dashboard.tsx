@@ -1,6 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
 
-import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
+import {
+  ActivityIndicator,
+  AppState,
+  Pressable,
+  StyleSheet,
+  View,
+} from "react-native";
 
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { router } from "expo-router";
@@ -11,8 +17,13 @@ import {
   buildAnalyticsSummary,
   subscribeToAnalyticsData,
   type AnalyticsData,
-  type MonthlyProduction,
 } from "@/features/analytics/analyticsService";
+
+import {
+  buildOperationsPeriod,
+  currentReportingPeriod,
+  type ActivityBucket,
+} from "@/features/analytics/operationsReportingService";
 
 import { colors, radius } from "@/theme/tokens";
 
@@ -24,6 +35,7 @@ const COCOON_COLOR = "#52745C";
 const SILK_COLOR = "#A5BDAA";
 
 const CHART_HEIGHT = 124;
+const OFFSET_MS = 8 * 60 * 60 * 1000;
 
 // ==========================================
 // HELPERS
@@ -66,6 +78,7 @@ function InventoryCard({
         minimumFontScale={0.7}
       >
         {quantity.toFixed(3)}
+
         <BodyText size={12} tone={colors.muted}>
           {" "}
           kg
@@ -80,16 +93,20 @@ function InventoryCard({
 }
 
 // ==========================================
-// MONTHLY PRODUCTION PREVIEW GRAPH
+// CURRENT MONTH PRODUCTION PREVIEW GRAPH
 // ==========================================
 
-function DashboardProductionChart({ months }: { months: MonthlyProduction[] }) {
+function DashboardProductionChart({ buckets }: { buckets: ActivityBucket[] }) {
   const maxQuantity = Math.max(
     0,
-    ...months.map((month) => Math.max(month.cocoonKg, month.rawSilkKg)),
+    ...buckets.map((bucket) =>
+      Math.max(
+        bucket.activity?.cocoonProducedKg ?? 0,
+        bucket.activity?.rawSilkProducedKg ?? 0,
+      ),
+    ),
   );
 
-  // Calculate proportional bar heights.
   function calculateHeight(quantity: number): number {
     if (maxQuantity <= 0 || quantity <= 0) {
       return 0;
@@ -98,7 +115,7 @@ function DashboardProductionChart({ months }: { months: MonthlyProduction[] }) {
     return Math.max(3, (quantity / maxQuantity) * CHART_HEIGHT);
   }
 
-  const hasProduction = months.some((month) => month.totalKg > 0);
+  const hasProduction = maxQuantity > 0;
 
   return (
     <Surface style={styles.chartCard}>
@@ -112,13 +129,15 @@ function DashboardProductionChart({ months }: { months: MonthlyProduction[] }) {
               color={colors.secondary}
             />
           </View>
+
           <BodyText size={13} weight="semibold" tone={colors.primary}>
             Monthly production
           </BodyText>
         </View>
+
         <View style={styles.chartPeriod}>
           <BodyText size={10} weight="semibold" tone={colors.secondary}>
-            LAST 6 MONTHS
+            THIS MONTH
           </BodyText>
         </View>
       </View>
@@ -142,7 +161,7 @@ function DashboardProductionChart({ months }: { months: MonthlyProduction[] }) {
         </View>
       </View>
 
-      {/* Bar graph */}
+      {/* Current-month production graph */}
       {hasProduction ? (
         <View style={styles.chartFrame}>
           <View style={styles.chartGrid} pointerEvents="none">
@@ -151,18 +170,20 @@ function DashboardProductionChart({ months }: { months: MonthlyProduction[] }) {
             <View style={styles.chartGridLine} />
             <View style={styles.chartGridLine} />
           </View>
+
           <View style={styles.chart}>
-            {months.map((month) => {
-              const cocoonHeight = calculateHeight(month.cocoonKg);
+            {buckets.map((bucket) => {
+              const cocoonHeight = calculateHeight(
+                bucket.activity?.cocoonProducedKg ?? 0,
+              );
 
-              const silkHeight = calculateHeight(month.rawSilkKg);
-
-              const monthName = month.label.split(" ")[0];
+              const silkHeight = calculateHeight(
+                bucket.activity?.rawSilkProducedKg ?? 0,
+              );
 
               return (
-                <View key={month.monthKey} style={styles.monthColumn}>
+                <View key={bucket.key} style={styles.monthColumn}>
                   <View style={styles.barArea}>
-                    {/* Cocoon bar */}
                     <View
                       style={[
                         styles.bar,
@@ -173,7 +194,6 @@ function DashboardProductionChart({ months }: { months: MonthlyProduction[] }) {
                       ]}
                     />
 
-                    {/* Raw Silk bar */}
                     <View
                       style={[
                         styles.bar,
@@ -190,7 +210,8 @@ function DashboardProductionChart({ months }: { months: MonthlyProduction[] }) {
                     tone={colors.muted}
                     style={styles.monthLabel}
                   >
-                    {monthName}
+                    {bucket.label}
+                    {bucket.status === "future" ? " · Future" : ""}
                   </BodyText>
                 </View>
               );
@@ -206,7 +227,7 @@ function DashboardProductionChart({ months }: { months: MonthlyProduction[] }) {
           />
 
           <BodyText size={12} tone={colors.muted} style={styles.emptyChartText}>
-            No production recorded in the last 6 months.
+            No production recorded this month.
           </BodyText>
         </View>
       )}
@@ -278,14 +299,39 @@ export default function DashboardScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  // ----------------------------------------
-  // CONNECT DASHBOARD TO FIRESTORE
-  // ----------------------------------------
+  // Philippine calendar reporting cutoff.
+  const [now, setNow] = useState(Date.now);
+
+  // ========================================
+  // AUTOMATIC MONTH ROLLOVER
+  // ========================================
+
+  useEffect(() => {
+    const refresh = () => setNow(Date.now());
+
+    const timer = setInterval(refresh, 30_000);
+
+    const listener = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        refresh();
+      }
+    });
+
+    return () => {
+      clearInterval(timer);
+      listener.remove();
+    };
+  }, []);
+
+  // ========================================
+  // EXISTING FIRESTORE SUBSCRIPTION
+  // ========================================
 
   useEffect(() => {
     const unsubscribe = subscribeToAnalyticsData(
       (nextData) => {
         setData(nextData);
+        setNow(Date.now());
         setError("");
         setLoading(false);
       },
@@ -304,30 +350,77 @@ export default function DashboardScreen() {
       },
     );
 
-    // Stop listening when component unmounts.
     return () => unsubscribe();
   }, []);
 
-  // ----------------------------------------
-  // CALCULATE DASHBOARD DATA
-  // ----------------------------------------
+  // ========================================
+  // LIVE INVENTORY
+  // ========================================
 
-  const summary = useMemo(() => {
-    if (!data) {
-      return null;
-    }
+  // Retain the original inventory calculation.
+  // Available stock includes all inventory batches,
+  // regardless of their registration month.
+  const summary = useMemo(
+    () => (data ? buildAnalyticsSummary(data, 6, "All") : null),
+    [data],
+  );
 
-    // Reuse our existing analytics calculations.
-    // Last 6 calendar months, both products.
-    return buildAnalyticsSummary(data, 6, "All");
-  }, [data]);
+  // ========================================
+  // CURRENT MONTH REPORTING
+  // ========================================
 
-  // Current month is the final monthly bucket.
-  const currentMonth =
-    summary?.monthlyProduction[summary.monthlyProduction.length - 1];
+  // Use the same calculation service as
+  // the Reports & Analytics Operations tab.
+  const report = useMemo(
+    () =>
+      data
+        ? buildOperationsPeriod(data, currentReportingPeriod(now), "All", now)
+        : null,
+    [data, now],
+  );
 
-  // Most recent recorded stock movements.
-  const recentMovements = data?.movements.slice(0, 3) ?? [];
+  const currentMonth = report?.activity;
+
+  const monthLabel = new Date(now + OFFSET_MS).toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
+  const monthKey = new Date(now + OFFSET_MS).toISOString().slice(0, 7);
+
+  const start = Date.parse(`${monthKey}-01T00:00:00+08:00`);
+
+  // ========================================
+  // RECENT CURRENT MONTH MOVEMENTS
+  // ========================================
+
+  const recentMovements = useMemo(
+    () =>
+      (data?.movements ?? [])
+        .filter((movement) => {
+          const grams = Math.round(movement.quantityKg * 1000);
+
+          return (
+            Number.isFinite(movement.createdAtMillis) &&
+            movement.createdAtMillis > 0 &&
+            movement.createdAtMillis >= start &&
+            movement.createdAtMillis <= now &&
+            Number.isFinite(movement.quantityKg) &&
+            Number.isSafeInteger(grams) &&
+            grams > 0
+          );
+        })
+        .sort(
+          (a, b) =>
+            b.createdAtMillis - a.createdAtMillis || a.id.localeCompare(b.id),
+        )
+        .slice(0, 3),
+    [data, start, now],
+  );
+
+  const hasSampleData =
+    report?.hasSampleData || data?.inventory.some((item) => item.isDemo);
 
   return (
     <Page>
@@ -339,6 +432,7 @@ export default function DashboardScreen() {
         <View style={styles.headerDecoration} pointerEvents="none">
           <View style={styles.headerHillBack} />
           <View style={styles.headerHillFront} />
+
           <Ionicons
             name="leaf-outline"
             size={46}
@@ -346,6 +440,7 @@ export default function DashboardScreen() {
             style={styles.headerDecorLeaf}
           />
         </View>
+
         <View style={styles.headerText}>
           <BodyText size={13} weight="semibold" tone={colors.secondary}>
             CocoonTrack · PTRI
@@ -406,13 +501,15 @@ export default function DashboardScreen() {
           MAIN DASHBOARD CONTENT
       ===================================== */}
 
-      {!loading && !error && summary && (
+      {!loading && !error && summary && report && currentMonth && (
         <>
           {/* Production overview hero */}
           <View style={styles.hero}>
-            {/* Decorative shapes are UI-only; they never affect production totals. */}
+            {/* Existing decorative elements */}
             <View style={styles.heroGlow} pointerEvents="none" />
+
             <View style={styles.heroSilkRibbon} pointerEvents="none" />
+
             <View style={styles.heroBotanical} pointerEvents="none">
               <Ionicons name="leaf-outline" size={95} color="#D7EBD1" />
             </View>
@@ -426,6 +523,7 @@ export default function DashboardScreen() {
                     color={colors.surface}
                   />
                 </View>
+
                 <View style={styles.heroHeadingText}>
                   <BodyText
                     size={19}
@@ -435,19 +533,20 @@ export default function DashboardScreen() {
                   >
                     Production overview
                   </BodyText>
+
                   <BodyText
                     size={11}
                     tone="#DCE9DC"
                     style={styles.heroDescription}
                   >
-                    Recorded production for{" "}
-                    {currentMonth?.label ?? "this month"}
+                    Recorded production for {monthLabel} · To date
                   </BodyText>
                 </View>
               </View>
 
               <View style={styles.heroPeriod}>
                 <Ionicons name="calendar-outline" size={13} color="#DCE9DC" />
+
                 <BodyText size={9} weight="semibold" tone="#DCE9DC">
                   THIS MONTH
                 </BodyText>
@@ -457,13 +556,16 @@ export default function DashboardScreen() {
             <View style={styles.heroDivider} />
 
             <View style={styles.heroStats}>
+              {/* Current-month Cocoon production */}
               <View style={styles.heroStatItem}>
                 <View style={styles.heroStatLabelRow}>
                   <Ionicons name="leaf-outline" size={16} color="#D2E5CA" />
+
                   <BodyText size={11} tone="#EAF3E8">
                     Cocoon produced
                   </BodyText>
                 </View>
+
                 <BodyText
                   size={20}
                   weight="bold"
@@ -473,17 +575,20 @@ export default function DashboardScreen() {
                   adjustsFontSizeToFit
                   minimumFontScale={0.65}
                 >
-                  {formatKg(currentMonth?.cocoonKg ?? 0, 3)}
+                  {formatKg(currentMonth.cocoonProducedKg, 3)}
                 </BodyText>
               </View>
 
+              {/* Current-month Raw Silk production */}
               <View style={styles.heroStatItem}>
                 <View style={styles.heroStatLabelRow}>
                   <Ionicons name="layers-outline" size={16} color="#D2E5CA" />
+
                   <BodyText size={11} tone="#EAF3E8">
                     Raw silk produced
                   </BodyText>
                 </View>
+
                 <BodyText
                   size={20}
                   weight="bold"
@@ -493,20 +598,20 @@ export default function DashboardScreen() {
                   adjustsFontSizeToFit
                   minimumFontScale={0.65}
                 >
-                  {formatKg(currentMonth?.rawSilkKg ?? 0, 3)}
+                  {formatKg(currentMonth.rawSilkProducedKg, 3)}
                 </BodyText>
               </View>
             </View>
           </View>
 
           {/* =================================
-              CURRENT INVENTORY
-          ================================= */}
+                CURRENT INVENTORY
+            ================================= */}
 
           <View style={styles.section}>
             <SectionHeading
               title="Inventory summary"
-              caption="Current available quantities"
+              caption="Current available quantities across all months"
             />
 
             <View style={styles.inventoryRow}>
@@ -525,26 +630,26 @@ export default function DashboardScreen() {
           </View>
 
           {/* =================================
-              LIVE PRODUCTION GRAPH
-          ================================= */}
+                CURRENT MONTH PRODUCTION GRAPH
+            ================================= */}
 
           <View style={styles.section}>
             <SectionHeading
               title="Production trend"
-              caption="Monthly production from recorded data"
+              caption="Production by date range this month"
             />
 
-            <DashboardProductionChart months={summary.monthlyProduction} />
+            <DashboardProductionChart buckets={report.buckets} />
           </View>
 
           {/* =================================
-              STOCK ACTIVITY SUMMARY
-          ================================= */}
+                CURRENT MONTH STOCK ACTIVITY
+            ================================= */}
 
           <View style={styles.section}>
             <SectionHeading
               title="Stock activity"
-              caption="Stock movements in the last 6 months"
+              caption={`${monthLabel} · To date`}
             />
 
             <View style={styles.activityRow}>
@@ -570,7 +675,7 @@ export default function DashboardScreen() {
                   adjustsFontSizeToFit
                   minimumFontScale={0.7}
                 >
-                  {formatKg(summary.stockMovements.stockInKg, 3)}
+                  {formatKg(currentMonth.stockInKg, 3)}
                 </BodyText>
               </Surface>
 
@@ -596,26 +701,26 @@ export default function DashboardScreen() {
                   adjustsFontSizeToFit
                   minimumFontScale={0.7}
                 >
-                  {formatKg(summary.stockMovements.stockOutKg, 3)}
+                  {formatKg(currentMonth.stockOutKg, 3)}
                 </BodyText>
               </Surface>
             </View>
           </View>
 
           {/* =================================
-              RECENT STOCK MOVEMENTS
-          ================================= */}
+                RECENT CURRENT MONTH MOVEMENTS
+            ================================= */}
 
           <View style={styles.section}>
             <SectionHeading
               title="Recent activity"
-              caption="Latest recorded stock movements"
+              caption="Latest three stock movements this month"
             />
 
             {recentMovements.length === 0 ? (
               <Surface style={styles.emptyActivity}>
                 <BodyText size={12} tone={colors.muted}>
-                  No recent stock movements.
+                  No stock movements this month.
                 </BodyText>
               </Surface>
             ) : (
@@ -677,8 +782,8 @@ export default function DashboardScreen() {
           </View>
 
           {/* =================================
-              QUICK ACCESS
-          ================================= */}
+                EXISTING QUICK ACCESS
+            ================================= */}
 
           <View style={styles.section}>
             <SectionHeading
@@ -703,12 +808,26 @@ export default function DashboardScreen() {
 
               <QuickAccessCard
                 title="Reports & Analytics"
-                subtitle="Analyze monthly production and stock activity"
+                subtitle="View monthly, annual and farmer reports"
                 icon="bar-chart-outline"
                 onPress={() => router.push("/reports")}
               />
             </View>
           </View>
+
+          {/* Reporting data quality warnings */}
+          {(report.excludedProduction > 0 || report.excludedMovements > 0) && (
+            <BodyText size={11} tone={colors.danger} style={styles.footer}>
+              Invalid or future-dated records or quantities were excluded from
+              activity totals. See Reports & Analytics for details.
+            </BodyText>
+          )}
+
+          {hasSampleData && (
+            <BodyText size={11} tone={colors.muted} style={styles.footer}>
+              Sample records are included in activity or live inventory.
+            </BodyText>
+          )}
         </>
       )}
     </Page>
@@ -716,7 +835,7 @@ export default function DashboardScreen() {
 }
 
 // ==========================================
-// STYLES
+// EXISTING DASHBOARD STYLES
 // ==========================================
 
 const styles = StyleSheet.create({
@@ -729,6 +848,7 @@ const styles = StyleSheet.create({
     paddingBottom: 13,
     overflow: "hidden",
   },
+
   headerDecoration: {
     position: "absolute",
     top: 0,
@@ -737,6 +857,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     overflow: "hidden",
   },
+
   headerHillBack: {
     position: "absolute",
     width: 220,
@@ -746,6 +867,7 @@ const styles = StyleSheet.create({
     bottom: -86,
     backgroundColor: "#DFEBDD",
   },
+
   headerHillFront: {
     position: "absolute",
     width: 180,
@@ -755,6 +877,7 @@ const styles = StyleSheet.create({
     bottom: -73,
     backgroundColor: "#EBF1E5",
   },
+
   headerDecorLeaf: {
     position: "absolute",
     right: 35,
@@ -801,6 +924,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 5 },
     shadowRadius: 12,
   },
+
   heroGlow: {
     position: "absolute",
     width: 205,
@@ -811,6 +935,7 @@ const styles = StyleSheet.create({
     top: -75,
     opacity: 0.55,
   },
+
   heroSilkRibbon: {
     position: "absolute",
     height: 58,
@@ -822,6 +947,7 @@ const styles = StyleSheet.create({
     right: -35,
     transform: [{ rotate: "-3deg" }],
   },
+
   heroBotanical: {
     position: "absolute",
     right: -12,
@@ -836,6 +962,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 8,
   },
+
   heroHeadingGroup: {
     flex: 1,
     minWidth: 0,
@@ -843,6 +970,7 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     gap: 9,
   },
+
   heroHeadingText: {
     flex: 1,
     minWidth: 0,
@@ -900,6 +1028,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#568361",
   },
+
   heroStatLabelRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -968,12 +1097,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 10,
   },
+
   chartTitleGroup: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
     flexShrink: 1,
   },
+
   chartHeadingIcon: {
     width: 34,
     height: 34,
@@ -982,6 +1113,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+
   chartPeriod: {
     borderRadius: 9,
     paddingHorizontal: 9,
@@ -1013,6 +1145,7 @@ const styles = StyleSheet.create({
   chartFrame: {
     position: "relative",
   },
+
   chartGrid: {
     position: "absolute",
     top: 20,
@@ -1021,10 +1154,12 @@ const styles = StyleSheet.create({
     height: CHART_HEIGHT,
     justifyContent: "space-between",
   },
+
   chartGridLine: {
     height: 1,
     backgroundColor: "#EEF2EC",
   },
+
   chart: {
     flexDirection: "row",
     marginTop: 20,
@@ -1141,6 +1276,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+
   recentOutIcon: {
     backgroundColor: "#F4ECE4",
   },
@@ -1181,6 +1317,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+
   quickArrow: {
     width: 28,
     height: 28,

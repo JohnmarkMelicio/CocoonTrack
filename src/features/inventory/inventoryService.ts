@@ -83,6 +83,10 @@ export interface InventoryRecord {
   quantityKg: number;
   storageLocation: string;
   lastUpdated: string;
+
+  // Read-only registration timestamp for monthly record filtering.
+  createdAtMillis?: number;
+
   isDemo: boolean;
   originalSource?: OriginalInventorySource;
 
@@ -229,6 +233,12 @@ function mapInventoryDocument(
     quantityKg: data.quantityKg,
     storageLocation: data.storageLocation,
     lastUpdated: formatDate(data.lastUpdated),
+
+    createdAtMillis:
+      data.createdAt instanceof Timestamp
+        ? data.createdAt.toMillis()
+        : undefined,
+
     isDemo: data.isDemo === true,
     originalSource: readOriginalSource(data.originalSource),
 
