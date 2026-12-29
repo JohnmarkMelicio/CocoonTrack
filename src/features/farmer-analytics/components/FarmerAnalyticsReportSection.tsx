@@ -1,6 +1,12 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { router } from "expo-router";
-import { useEffect, useMemo, useState, type ComponentProps } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 
 import {
   ActivityIndicator,
@@ -44,15 +50,49 @@ import { colors, radius } from "@/theme/tokens";
 const CHART_HEIGHT = 148;
 const PAGE_SIZE = 10;
 
+const DARK_GREEN = "#21372A";
+const LIGHT_GREEN = "#EAF2E8";
+const GREEN_BORDER = "#D8E5D5";
+const AMBER_LIGHT = "#F6F0E5";
+const AMBER_TEXT = "#896D43";
+
 type Mode = FarmerReportingPeriod["mode"];
 type ReportView = "Graphs" | "Supply Report" | "Records";
 type Dropdown = "year" | "month";
+type IconName = ComponentProps<typeof Ionicons>["name"];
+
+type ClassificationAmounts = Partial<Record<CocoonClass, number>>;
+
+// ==========================================
+// HELPERS
+// ==========================================
 
 function kg(value: number): string {
   return `${value.toFixed(3)} kg`;
 }
 
-// Preserve the existing farmer details route.
+function percentage(amount: number, total: number) {
+  if (!Number.isFinite(amount) || !Number.isFinite(total) || total <= 0) {
+    return 0;
+  }
+
+  return Math.max(0, Math.min(100, (amount / total) * 100));
+}
+
+function percentWidth(amount: number, total: number): `${number}%` {
+  return `${percentage(amount, total)}%`;
+}
+
+function getBarHeight(amount: number, maximum: number) {
+  if (amount <= 0 || maximum <= 0) {
+    return 0;
+  }
+
+  return Math.max(1, Math.round((amount / maximum) * CHART_HEIGHT));
+}
+
+// Preserve existing individual farmer navigation.
+
 function openFarmer(farmerId: string, filters: AnalyticsFilters) {
   router.push({
     pathname: "/farmer-analytics/[farmerId]",
@@ -67,25 +107,37 @@ function openFarmer(farmerId: string, filters: AnalyticsFilters) {
 }
 
 // ==========================================
-// REUSABLE FILTER BUTTON
+// FILTER BUTTON
 // ==========================================
 
 function Choice({
   label,
   active,
+  icon,
   onPress,
 }: {
   label: string;
   active: boolean;
+  icon?: IconName;
   onPress: () => void;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ selected: active }}
+      accessibilityState={{
+        selected: active,
+      }}
       onPress={onPress}
       style={[styles.chip, active && styles.activeChip]}
     >
+      {icon && (
+        <Ionicons
+          name={icon}
+          size={16}
+          color={active ? colors.surface : colors.secondary}
+        />
+      )}
+
       <BodyText
         size={12}
         weight="semibold"
@@ -94,6 +146,100 @@ function Choice({
         {label}
       </BodyText>
     </Pressable>
+  );
+}
+
+// ==========================================
+// SECTION CARD HEADING
+// ==========================================
+
+function CardHeading({
+  title,
+  description,
+  icon,
+}: {
+  title: string;
+  description?: string;
+  icon: IconName;
+}) {
+  return (
+    <View style={styles.cardHeading}>
+      <View style={styles.headingIcon}>
+        <Ionicons name={icon} size={21} color={colors.primary} />
+      </View>
+
+      <View style={styles.headingContent}>
+        <BodyText size={15} weight="bold" tone={colors.primary}>
+          {title}
+        </BodyText>
+
+        {description && (
+          <BodyText size={11} tone={colors.muted} style={styles.noteText}>
+            {description}
+          </BodyText>
+        )}
+      </View>
+    </View>
+  );
+}
+
+// ==========================================
+// INFORMATION AND WARNING
+// ==========================================
+
+function Notice({
+  children,
+  warning = false,
+}: {
+  children: ReactNode;
+  warning?: boolean;
+}) {
+  return (
+    <View style={[styles.notice, warning && styles.warningNotice]}>
+      <Ionicons
+        name={warning ? "alert-circle-outline" : "information-circle-outline"}
+        size={19}
+        color={warning ? AMBER_TEXT : colors.secondary}
+      />
+
+      <BodyText
+        size={11}
+        tone={warning ? AMBER_TEXT : colors.secondary}
+        style={styles.noticeText}
+      >
+        {children}
+      </BodyText>
+    </View>
+  );
+}
+
+// ==========================================
+// EMPTY STATE
+// ==========================================
+
+function EmptyState({
+  title,
+  message,
+  icon = "document-text-outline",
+}: {
+  title: string;
+  message: string;
+  icon?: IconName;
+}) {
+  return (
+    <View style={styles.emptyState}>
+      <View style={styles.emptyIcon}>
+        <Ionicons name={icon} size={28} color={colors.secondary} />
+      </View>
+
+      <BodyText size={14} weight="semibold" tone={colors.primary}>
+        {title}
+      </BodyText>
+
+      <BodyText size={12} tone={colors.muted} style={styles.centerText}>
+        {message}
+      </BodyText>
+    </View>
   );
 }
 
@@ -111,11 +257,17 @@ function PeriodDropdown({
 }: {
   label: string;
   value: number;
-  options: { value: number; label: string }[];
+  options: {
+    value: number;
+    label: string;
+  }[];
   expanded: boolean;
   onToggle: () => void;
   onSelect: (value: number) => void;
 }) {
+  const selectedLabel =
+    options.find((item) => item.value === value)?.label ?? String(value);
+
   return (
     <View style={styles.dropdownColumn}>
       <BodyText size={12} weight="semibold" tone={colors.primary}>
@@ -124,12 +276,13 @@ function PeriodDropdown({
 
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel={`${label}: ${selectedLabel}`}
         accessibilityState={{ expanded }}
         onPress={onToggle}
-        style={styles.dropdown}
+        style={[styles.dropdown, expanded && styles.expandedDropdown]}
       >
-        <BodyText size={12} tone={colors.primary} weight="semibold">
-          {options.find((item) => item.value === value)?.label ?? String(value)}
+        <BodyText size={13} weight="semibold" tone={colors.primary}>
+          {selectedLabel}
         </BodyText>
 
         <Ionicons
@@ -186,20 +339,20 @@ function StatCard({
 }: {
   title: string;
   value: string;
-  icon: ComponentProps<typeof Ionicons>["name"];
+  icon: IconName;
 }) {
   return (
     <Surface style={styles.statCard}>
       <View style={styles.statIcon}>
-        <Ionicons name={icon} size={19} color={colors.secondary} />
+        <Ionicons name={icon} size={21} color={colors.primary} />
       </View>
 
-      <BodyText size={12} tone={colors.muted}>
+      <BodyText size={12} weight="semibold" tone={colors.secondary}>
         {title}
       </BodyText>
 
       <BodyText
-        size={20}
+        size={22}
         weight="bold"
         tone={colors.primary}
         style={styles.statValue}
@@ -207,7 +360,7 @@ function StatCard({
         {value}
       </BodyText>
 
-      <BodyText size={11} tone={colors.secondary}>
+      <BodyText size={11} tone={colors.muted}>
         For selected filters
       </BodyText>
     </Surface>
@@ -215,7 +368,7 @@ function StatCard({
 }
 
 // ==========================================
-// SHARED CLASSIFICATION LEGEND
+// CLASSIFICATION LEGEND
 // ==========================================
 
 function Legend() {
@@ -232,7 +385,7 @@ function Legend() {
             ]}
           />
 
-          <BodyText size={11} tone={colors.muted}>
+          <BodyText size={11} tone={colors.secondary}>
             Class {item}
           </BodyText>
         </View>
@@ -242,11 +395,154 @@ function Legend() {
 }
 
 // ==========================================
-// EXISTING STACKED FARMER RANKING GRAPH
+// REUSABLE STACKED BAR
 // ==========================================
 
-// Preserve the original stacked ranking and
-// individual farmer details navigation.
+function StackedBar({
+  total,
+  maximum,
+  classification,
+}: {
+  total: number;
+  maximum: number;
+  classification: ClassificationAmounts;
+}) {
+  return (
+    <View style={styles.barArea}>
+      {total > 0 && maximum > 0 && (
+        <View
+          style={[
+            styles.stackedBar,
+            {
+              height: getBarHeight(total, maximum),
+            },
+          ]}
+        >
+          {FARMER_CLASSES.map((item) => {
+            const amount = classification[item] ?? 0;
+
+            return amount > 0 ? (
+              <View
+                key={item}
+                style={{
+                  flex: amount,
+                  backgroundColor: CLASS_COLORS[item],
+                }}
+              />
+            ) : null;
+          })}
+        </View>
+      )}
+    </View>
+  );
+}
+
+// ==========================================
+// CLASSIFICATION PERCENTAGE BREAKDOWN
+// ==========================================
+
+function ClassificationBreakdown({
+  classification,
+  total,
+}: {
+  classification: ClassificationAmounts;
+  total: number;
+}) {
+  return (
+    <View style={styles.breakdownGroup}>
+      {FARMER_CLASSES.map((item) => {
+        const amount = classification[item] ?? 0;
+
+        const share = percentage(amount, total);
+
+        return (
+          <View key={item} style={styles.breakdownItem}>
+            <View style={styles.amountRow}>
+              <View style={styles.legendItem}>
+                <View
+                  style={[
+                    styles.legendDot,
+                    {
+                      backgroundColor: CLASS_COLORS[item],
+                    },
+                  ]}
+                />
+
+                <BodyText size={12} weight="semibold" tone={colors.primary}>
+                  Class {item}
+                </BodyText>
+              </View>
+
+              <BodyText size={12} weight="semibold" tone={colors.primary}>
+                {kg(amount)}
+              </BodyText>
+            </View>
+
+            <View style={styles.progressRow}>
+              <View style={styles.progressTrack}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    {
+                      backgroundColor: CLASS_COLORS[item],
+                      width: percentWidth(amount, total),
+                    },
+                  ]}
+                />
+              </View>
+
+              <BodyText
+                size={10}
+                tone={colors.muted}
+                style={styles.percentLabel}
+              >
+                {share.toFixed(1)}%
+              </BodyText>
+            </View>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+// ==========================================
+// FARMER DETAIL LINK
+// ==========================================
+
+function FarmerDetailLink({
+  farmerId,
+  farmerName,
+  filters,
+}: {
+  farmerId: string;
+  farmerName: string;
+  filters: AnalyticsFilters;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`View ${farmerName} purchase records`}
+      onPress={() => openFarmer(farmerId, filters)}
+      style={styles.detailLink}
+    >
+      <BodyText size={12} weight="semibold" tone={colors.primary}>
+        View farmer details
+      </BodyText>
+
+      <Ionicons
+        name="chevron-forward-outline"
+        size={17}
+        color={colors.primary}
+      />
+    </Pressable>
+  );
+}
+
+// ==========================================
+// FARMER RANKING CHART
+// ==========================================
+
 function FarmerChart({
   farmers,
   filters,
@@ -266,32 +562,28 @@ function FarmerChart({
 
   return (
     <Surface style={styles.chartCard}>
-      <View style={styles.chartHeading}>
-        <BodyText size={13} weight="semibold" tone={colors.primary}>
-          Farmer supply (kg)
-        </BodyText>
-
-        <Ionicons name="bar-chart-outline" size={19} color={colors.secondary} />
-      </View>
+      <CardHeading
+        title="Farmer supply ranking"
+        description="Supply quantity by farmer and classification"
+        icon="bar-chart-outline"
+      />
 
       <Legend />
 
-      <BodyText size={10} tone={colors.muted} style={styles.scaleLabel}>
-        {maximum > 0
-          ? `Highest plotted value: ${kg(maximum)}`
-          : "No farmer supplies in this selection"}
+      <BodyText size={11} tone={colors.muted} style={styles.scaleLabel}>
+        Highest plotted value: {kg(maximum)}
       </BodyText>
 
       {farmers.length === 0 ? (
-        <View style={styles.emptyChart}>
-          <BodyText size={12} tone={colors.muted}>
-            No farmer purchases match these filters.
-          </BodyText>
-        </View>
+        <EmptyState
+          title="No matching farmers"
+          message="No farmer purchases match the selected filters."
+          icon="people-outline"
+        />
       ) : (
         <ScrollView
           horizontal
-          showsHorizontalScrollIndicator={false}
+          showsHorizontalScrollIndicator
           contentContainerStyle={styles.chartScrollContent}
           nestedScrollEnabled
         >
@@ -303,40 +595,17 @@ function FarmerChart({
                 key={farmer.farmerId}
                 onPress={() => setSelectedId(farmer.farmerId)}
                 accessibilityRole="button"
-                accessibilityLabel={`View classification for ${farmer.farmerName}`}
-                accessibilityState={{ selected: active }}
+                accessibilityLabel={`${farmer.farmerName}, ${kg(farmer.totalKg)}`}
+                accessibilityState={{
+                  selected: active,
+                }}
                 style={[styles.farmerColumn, active && styles.selectedColumn]}
               >
-                <View style={styles.barArea}>
-                  <View
-                    style={[
-                      styles.stackedBar,
-                      {
-                        height:
-                          maximum > 0 && farmer.totalKg > 0
-                            ? Math.max(
-                                4,
-                                Math.round(
-                                  (farmer.totalKg / maximum) * CHART_HEIGHT,
-                                ),
-                              )
-                            : 0,
-                      },
-                    ]}
-                  >
-                    {FARMER_CLASSES.map((item) =>
-                      farmer.classificationKg[item] > 0 ? (
-                        <View
-                          key={item}
-                          style={{
-                            flex: farmer.classificationKg[item],
-                            backgroundColor: CLASS_COLORS[item],
-                          }}
-                        />
-                      ) : null,
-                    )}
-                  </View>
-                </View>
+                <StackedBar
+                  total={farmer.totalKg}
+                  maximum={maximum}
+                  classification={farmer.classificationKg}
+                />
 
                 <BodyText
                   size={10}
@@ -355,44 +624,63 @@ function FarmerChart({
 
       {selected && (
         <View style={styles.selectedDetails}>
-          <BodyText size={12} weight="semibold" tone={colors.primary}>
-            {selected.farmerName} · {kg(selected.totalKg)}
+          <View style={styles.cardHeading}>
+            <View style={styles.headingIcon}>
+              <Ionicons
+                name="person-outline"
+                size={20}
+                color={colors.primary}
+              />
+            </View>
+
+            <View style={styles.headingContent}>
+              <BodyText size={14} weight="bold" tone={colors.primary}>
+                {selected.farmerName}
+              </BodyText>
+
+              <BodyText size={11} tone={colors.secondary}>
+                {selected.farmerId}
+              </BodyText>
+            </View>
+          </View>
+
+          <BodyText size={23} weight="bold" tone={colors.primary}>
+            {kg(selected.totalKg)}
           </BodyText>
 
-          {FARMER_CLASSES.map((item) => (
-            <BodyText key={item} size={12} tone={colors.secondary}>
-              Class {item}: {kg(selected.classificationKg[item])}
-            </BodyText>
-          ))}
+          <BodyText size={11} tone={colors.secondary}>
+            {selected.purchaseCount} purchases
+            {" · "}
+            {selected.lineCount} batch lines
+          </BodyText>
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`View ${selected.farmerName} purchase records`}
-            onPress={() => openFarmer(selected.farmerId, filters)}
-            style={styles.detailLink}
-          >
-            <BodyText size={12} weight="semibold" tone={colors.primary}>
-              View farmer details
-            </BodyText>
+          <ClassificationBreakdown
+            classification={selected.classificationKg}
+            total={selected.totalKg}
+          />
 
-            <Ionicons
-              name="chevron-forward-outline"
-              size={17}
-              color={colors.primary}
-            />
-          </Pressable>
+          <FarmerDetailLink
+            farmerId={selected.farmerId}
+            farmerName={selected.farmerName}
+            filters={filters}
+          />
         </View>
       )}
 
-      <BodyText size={11} tone={colors.muted} style={styles.chartHint}>
-        Tap a farmer to see exact classification quantities.
-      </BodyText>
+      <View style={styles.chartHint}>
+        <Ionicons name="hand-left-outline" size={15} color={colors.secondary} />
+
+        <BodyText size={11} tone={colors.muted} style={styles.flexText}>
+          Swipe and tap a farmer to view exact quantities and classification
+          shares.
+        </BodyText>
+      </View>
     </Surface>
   );
 }
 
 // ==========================================
-// NEW MONTHLY / ANNUAL SUPPLY TREND
+// MONTHLY / ANNUAL SUPPLY TREND
 // ==========================================
 
 function SupplyTrend({ report }: { report: FarmerPeriodReport }) {
@@ -411,154 +699,159 @@ function SupplyTrend({ report }: { report: FarmerPeriodReport }) {
 
   return (
     <Surface style={styles.chartCard}>
-      <View style={styles.chartHeading}>
-        <BodyText size={13} weight="semibold" tone={colors.primary}>
-          Cocoon supply (kg)
-        </BodyText>
-
-        <Ionicons name="bar-chart-outline" size={19} color={colors.secondary} />
-      </View>
+      <CardHeading
+        title="Cocoon supply trend"
+        description="Recorded supply quantities in kilograms"
+        icon="stats-chart-outline"
+      />
 
       <Legend />
 
-      <BodyText size={10} tone={colors.muted} style={styles.scaleLabel}>
-        {maximum > 0
-          ? `Highest plotted value: ${kg(maximum)}`
-          : "No matching supply recorded"}
+      <BodyText size={11} tone={colors.muted} style={styles.scaleLabel}>
+        Highest plotted value: {kg(maximum)}
       </BodyText>
 
       {report.buckets.length === 0 ? (
-        <View style={styles.emptyChart}>
-          <BodyText size={12} tone={colors.muted}>
-            No matching purchases in this range.
-          </BodyText>
-        </View>
+        <EmptyState
+          title="No supply recorded"
+          message="No matching purchases are available in this reporting range."
+          icon="bar-chart-outline"
+        />
       ) : (
-        <ScrollView
-          horizontal
-          nestedScrollEnabled
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chartScrollContent}
-        >
-          {report.buckets.map((bucket) => {
-            const total = bucket.totals?.totalKg ?? 0;
-            const active = selected?.key === bucket.key;
+        <>
+          {maximum <= 0 && (
+            <Notice>
+              There are no positive supply quantities in this selection.
+            </Notice>
+          )}
 
-            return (
-              <Pressable
-                key={bucket.key}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                accessibilityLabel={`${bucket.label}: ${
-                  bucket.totals ? kg(total) : "future"
-                }`}
-                onPress={() => setSelectedKey(bucket.key)}
-                style={[styles.farmerColumn, active && styles.selectedColumn]}
-              >
-                <View style={styles.barArea}>
-                  {bucket.totals && total > 0 && maximum > 0 && (
-                    <View
-                      style={[
-                        styles.stackedBar,
-                        {
-                          height: Math.max(
-                            4,
-                            Math.round((total / maximum) * CHART_HEIGHT),
-                          ),
-                        },
-                      ]}
-                    >
-                      {FARMER_CLASSES.map((item) => {
-                        const amount =
-                          bucket.totals?.classificationKg[item] ?? 0;
+          <ScrollView
+            horizontal
+            nestedScrollEnabled
+            showsHorizontalScrollIndicator
+            contentContainerStyle={styles.chartScrollContent}
+          >
+            {report.buckets.map((bucket) => {
+              const total = bucket.totals?.totalKg ?? 0;
 
-                        return amount > 0 ? (
-                          <View
-                            key={item}
-                            style={{
-                              flex: amount,
-                              backgroundColor: CLASS_COLORS[item],
-                            }}
-                          />
-                        ) : null;
-                      })}
-                    </View>
-                  )}
-                </View>
+              const active = selected?.key === bucket.key;
 
-                <BodyText
-                  size={10}
-                  tone={colors.muted}
-                  style={styles.farmerAxisLabel}
+              return (
+                <Pressable
+                  key={bucket.key}
+                  accessibilityRole="button"
+                  accessibilityState={{
+                    selected: active,
+                  }}
+                  accessibilityLabel={`${bucket.label}: ${
+                    bucket.totals ? kg(total) : "not available"
+                  }`}
+                  onPress={() => setSelectedKey(bucket.key)}
+                  style={[styles.farmerColumn, active && styles.selectedColumn]}
                 >
-                  {bucket.label}
-                </BodyText>
+                  <StackedBar
+                    total={total}
+                    maximum={maximum}
+                    classification={bucket.totals?.classificationKg ?? {}}
+                  />
 
-                {bucket.status === "future" && (
-                  <BodyText size={9} tone={colors.muted}>
-                    Future
+                  <BodyText
+                    size={10}
+                    tone={active ? colors.primary : colors.muted}
+                    style={styles.farmerAxisLabel}
+                  >
+                    {bucket.label}
                   </BodyText>
-                )}
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+
+                  {bucket.status === "future" && (
+                    <BodyText size={9} tone={colors.muted}>
+                      Future
+                    </BodyText>
+                  )}
+
+                  {bucket.status === "in-progress" && (
+                    <BodyText size={9} tone={colors.secondary}>
+                      To date
+                    </BodyText>
+                  )}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </>
       )}
 
       {selected && (
         <View style={styles.selectedDetails}>
-          <BodyText size={12} weight="semibold" tone={colors.primary}>
-            {selected.label}
-            {selected.status === "in-progress" ? " · To date" : ""}
-          </BodyText>
+          <View style={styles.legendItem}>
+            <Ionicons
+              name="calendar-outline"
+              size={17}
+              color={colors.primary}
+            />
+
+            <BodyText size={13} weight="semibold" tone={colors.primary}>
+              {selected.label}
+              {selected.status === "in-progress" ? " · To date" : ""}
+            </BodyText>
+          </View>
 
           {selected.totals ? (
             <>
-              <BodyText size={12} tone={colors.secondary}>
-                Supply: {kg(selected.totals.totalKg)}
+              <BodyText size={23} weight="bold" tone={colors.primary}>
+                {kg(selected.totals.totalKg)}
               </BodyText>
 
-              {FARMER_CLASSES.map((item) => (
-                <BodyText key={item} size={12} tone={colors.secondary}>
-                  Class {item}: {kg(selected.totals!.classificationKg[item])}
-                </BodyText>
-              ))}
-
-              <BodyText size={11} tone={colors.muted}>
+              <BodyText size={11} tone={colors.secondary}>
                 {selected.totals.purchaseCount} purchases ·{" "}
                 {selected.totals.farmerCount} farmers
               </BodyText>
+
+              <ClassificationBreakdown
+                classification={selected.totals.classificationKg}
+                total={selected.totals.totalKg}
+              />
             </>
           ) : (
             <BodyText size={12} tone={colors.muted}>
-              Future period — not yet available.
+              {selected.status === "future"
+                ? "Future period — not yet available."
+                : "Supply data unavailable."}
             </BodyText>
           )}
         </View>
       )}
 
-      <BodyText size={11} tone={colors.muted} style={styles.chartHint}>
-        {report.activeMonthsOnly
-          ? "Custom range shows only months with matching purchases. "
-          : ""}
-        Scroll and tap a period to see exact quantities.
-      </BodyText>
+      <View style={styles.chartHint}>
+        <Ionicons
+          name="information-circle-outline"
+          size={16}
+          color={colors.secondary}
+        />
+
+        <BodyText size={11} tone={colors.muted} style={styles.flexText}>
+          {report.activeMonthsOnly
+            ? "Custom range shows only months with matching purchases. "
+            : ""}
+          Swipe and tap a period to view exact supply quantities.
+        </BodyText>
+      </View>
     </Surface>
   );
 }
 
 // ==========================================
-// REUSABLE REPORT QUANTITY ROW
+// REUSABLE QUANTITY ROW
 // ==========================================
 
 function AmountRow({ label, amount }: { label: string; amount: number }) {
   return (
     <View style={styles.amountRow}>
-      <BodyText size={12} tone={colors.muted} style={{ flex: 1 }}>
+      <BodyText size={12} tone={colors.secondary} style={styles.flexText}>
         {label}
       </BodyText>
 
-      <BodyText size={12} weight="semibold" tone={colors.primary}>
+      <BodyText size={13} weight="semibold" tone={colors.primary}>
         {kg(amount)}
       </BodyText>
     </View>
@@ -566,204 +859,9 @@ function AmountRow({ label, amount }: { label: string; amount: number }) {
 }
 
 // ==========================================
-// MONTHLY AND ANNUAL FARMER SUPPLY REPORT
+// PAGINATION
 // ==========================================
 
-function SupplyReport({ report }: { report: FarmerPeriodReport }) {
-  const [limit, setLimit] = useState(PAGE_SIZE);
-
-  const totals = report.totals;
-
-  return (
-    <>
-      {/* Classification quantities */}
-      <Surface style={styles.reportCard}>
-        <BodyText size={14} weight="semibold" tone={colors.primary}>
-          Classification breakdown
-        </BodyText>
-
-        {FARMER_CLASSES.map((item) => (
-          <AmountRow
-            key={item}
-            label={`Class ${item}`}
-            amount={totals.classificationKg[item]}
-          />
-        ))}
-
-        <AmountRow label="Total supply" amount={totals.totalKg} />
-      </Surface>
-
-      {/* Silkworm Code quantities */}
-      <Surface style={styles.reportCard}>
-        <BodyText size={14} weight="semibold" tone={colors.primary}>
-          Silkworm Code breakdown
-        </BodyText>
-
-        {FARMER_SILKWORM_CODES.filter(
-          (item) =>
-            report.filters.silkwormCode === "All" ||
-            item === report.filters.silkwormCode,
-        ).map((item) => (
-          <AmountRow key={item} label={item} amount={totals.silkwormKg[item]} />
-        ))}
-      </Surface>
-
-      {/* Weekly or monthly supply breakdown */}
-      <Surface style={styles.reportCard}>
-        <BodyText size={14} weight="semibold" tone={colors.primary}>
-          Supply by period
-        </BodyText>
-
-        <BodyText size={11} tone={colors.muted}>
-          Farmer counts are unique within each row. Annual totals count each
-          farmer once.
-        </BodyText>
-
-        <ScrollView
-          horizontal
-          nestedScrollEnabled
-          showsHorizontalScrollIndicator
-        >
-          <View>
-            <View style={[styles.tableRow, styles.tableHeader]}>
-              {[
-                "Period",
-                "Supply (kg)",
-                "Farmers",
-                "Purchases",
-                "Batch lines",
-              ].map((item) => (
-                <BodyText
-                  key={item}
-                  size={11}
-                  weight="semibold"
-                  tone={colors.primary}
-                  style={styles.cell}
-                >
-                  {item}
-                </BodyText>
-              ))}
-            </View>
-
-            {report.buckets.map((bucket) => (
-              <View key={bucket.key} style={styles.tableRow}>
-                <BodyText size={11} tone={colors.primary} style={styles.cell}>
-                  {bucket.label}
-                  {bucket.status === "in-progress" ? " *" : ""}
-                </BodyText>
-
-                {(bucket.totals
-                  ? [
-                      bucket.totals.totalKg.toFixed(3),
-                      bucket.totals.farmerCount,
-                      bucket.totals.purchaseCount,
-                      bucket.totals.lineCount,
-                    ]
-                  : ["—", "—", "—", "—"]
-                ).map((value, i) => (
-                  <BodyText
-                    key={i}
-                    size={11}
-                    tone={colors.text}
-                    style={styles.cell}
-                  >
-                    {value}
-                  </BodyText>
-                ))}
-              </View>
-            ))}
-
-            <View style={[styles.tableRow, styles.tableHeader]}>
-              {[
-                "Total",
-                totals.totalKg.toFixed(3),
-                totals.farmerCount,
-                totals.purchaseCount,
-                totals.lineCount,
-              ].map((value, i) => (
-                <BodyText
-                  key={i}
-                  size={11}
-                  weight="semibold"
-                  tone={colors.primary}
-                  style={styles.cell}
-                >
-                  {value}
-                </BodyText>
-              ))}
-            </View>
-          </View>
-        </ScrollView>
-
-        <BodyText size={10} tone={colors.muted}>
-          * To date. — Future period.{" "}
-          {report.activeMonthsOnly
-            ? "Custom range shows matching months only."
-            : ""}
-        </BodyText>
-      </Surface>
-
-      {/* Individual farmer supply totals */}
-      <Surface style={styles.reportCard}>
-        <BodyText size={14} weight="semibold" tone={colors.primary}>
-          Farmer breakdown
-        </BodyText>
-
-        {report.farmers.length === 0 && (
-          <BodyText size={12} tone={colors.muted}>
-            No matching farmers.
-          </BodyText>
-        )}
-
-        {report.farmers.slice(0, limit).map((farmer, index) => (
-          <Pressable
-            key={farmer.farmerId}
-            accessibilityRole="button"
-            onPress={() => openFarmer(farmer.farmerId, report.filters)}
-            style={styles.recordLine}
-          >
-            <View style={styles.amountRow}>
-              <BodyText
-                size={12}
-                weight="semibold"
-                tone={colors.primary}
-                style={{ flex: 1 }}
-              >
-                {index + 1}. {farmer.farmerName}
-              </BodyText>
-
-              <BodyText size={12} weight="bold" tone={colors.primary}>
-                {kg(farmer.totalKg)}
-              </BodyText>
-            </View>
-
-            <BodyText size={11} tone={colors.muted}>
-              {farmer.farmerId} · {farmer.purchaseCount} purchases ·{" "}
-              {farmer.lineCount} batch lines
-            </BodyText>
-
-            <BodyText size={11} tone={colors.secondary}>
-              View farmer details
-            </BodyText>
-          </Pressable>
-        ))}
-
-        <LoadMore
-          count={report.farmers.length}
-          limit={limit}
-          onPress={() => setLimit((value) => value + PAGE_SIZE)}
-        />
-      </Surface>
-    </>
-  );
-}
-
-// ==========================================
-// CLIENT-SIDE DISPLAY LIMIT
-// ==========================================
-
-// Does not change Firestore queries.
-// Displays additional already-loaded records.
 function LoadMore({
   count,
   limit,
@@ -785,8 +883,14 @@ function LoadMore({
           onPress={onPress}
           style={styles.loadButton}
         >
+          <Ionicons
+            name="chevron-down-outline"
+            size={18}
+            color={colors.primary}
+          />
+
           <BodyText size={12} weight="semibold" tone={colors.primary}>
-            Load 10 more
+            Load {Math.min(PAGE_SIZE, count - limit)} more
           </BodyText>
         </Pressable>
       )}
@@ -795,7 +899,297 @@ function LoadMore({
 }
 
 // ==========================================
-// MONTHLY AND ANNUAL PURCHASE RECORDS
+// FARMER SUPPLY REPORT
+// ==========================================
+
+function SupplyReport({ report }: { report: FarmerPeriodReport }) {
+  const [limit, setLimit] = useState(PAGE_SIZE);
+
+  const totals = report.totals;
+
+  return (
+    <>
+      {/* Classification breakdown */}
+
+      <Surface style={styles.reportCard}>
+        <CardHeading
+          title="Classification breakdown"
+          description="Share of total matching cocoon supply"
+          icon="pie-chart-outline"
+        />
+
+        <ClassificationBreakdown
+          classification={totals.classificationKg}
+          total={totals.totalKg}
+        />
+
+        <View style={styles.totalBox}>
+          <BodyText size={12} weight="semibold" tone="#DCEBDD">
+            Total cocoon supply
+          </BodyText>
+
+          <BodyText size={25} weight="bold" tone="#FFFFFF">
+            {kg(totals.totalKg)}
+          </BodyText>
+        </View>
+      </Surface>
+
+      {/* Silkworm code breakdown */}
+
+      <Surface style={styles.reportCard}>
+        <CardHeading
+          title="Silkworm Code breakdown"
+          description="Supply distribution by selected code"
+          icon="layers-outline"
+        />
+
+        {FARMER_SILKWORM_CODES.filter(
+          (item) =>
+            report.filters.silkwormCode === "All" ||
+            item === report.filters.silkwormCode,
+        ).map((item) => {
+          const amount = totals.silkwormKg[item];
+
+          return (
+            <View key={item} style={styles.breakdownItem}>
+              <AmountRow label={item} amount={amount} />
+
+              <View style={styles.progressRow}>
+                <View style={styles.progressTrack}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      {
+                        backgroundColor: DARK_GREEN,
+                        width: percentWidth(amount, totals.totalKg),
+                      },
+                    ]}
+                  />
+                </View>
+
+                <BodyText
+                  size={10}
+                  tone={colors.muted}
+                  style={styles.percentLabel}
+                >
+                  {percentage(amount, totals.totalKg).toFixed(1)}%
+                </BodyText>
+              </View>
+            </View>
+          );
+        })}
+      </Surface>
+
+      {/* Supply by period table */}
+
+      <Surface style={styles.reportCard}>
+        <CardHeading
+          title="Supply by period"
+          description="Detailed reporting period totals"
+          icon="list-outline"
+        />
+
+        <BodyText size={11} tone={colors.muted} style={styles.noteText}>
+          Farmer counts are unique within each row. Report totals count each
+          farmer once within the full selected period.
+        </BodyText>
+
+        <View style={styles.tableContainer}>
+          <ScrollView
+            horizontal
+            nestedScrollEnabled
+            showsHorizontalScrollIndicator
+          >
+            <View>
+              <View style={[styles.tableRow, styles.tableHeader]}>
+                {[
+                  "Period",
+                  "Supply (kg)",
+                  "Farmers",
+                  "Purchases",
+                  "Batch lines",
+                ].map((item) => (
+                  <BodyText
+                    key={item}
+                    size={11}
+                    weight="semibold"
+                    tone={colors.primary}
+                    style={styles.cell}
+                  >
+                    {item}
+                  </BodyText>
+                ))}
+              </View>
+
+              {report.buckets.map((bucket, index) => (
+                <View
+                  key={bucket.key}
+                  style={[
+                    styles.tableRow,
+                    index % 2 === 1 && styles.alternateRow,
+                  ]}
+                >
+                  <BodyText
+                    size={11}
+                    weight="semibold"
+                    tone={colors.primary}
+                    style={styles.cell}
+                  >
+                    {bucket.label}
+                    {bucket.status === "in-progress" ? " *" : ""}
+                  </BodyText>
+
+                  {(bucket.totals
+                    ? [
+                        bucket.totals.totalKg.toFixed(3),
+                        bucket.totals.farmerCount,
+                        bucket.totals.purchaseCount,
+                        bucket.totals.lineCount,
+                      ]
+                    : ["—", "—", "—", "—"]
+                  ).map((value, i) => (
+                    <BodyText
+                      key={i}
+                      size={11}
+                      tone={colors.text}
+                      style={styles.cell}
+                    >
+                      {value}
+                    </BodyText>
+                  ))}
+                </View>
+              ))}
+
+              <View style={[styles.tableRow, styles.tableHeader]}>
+                {[
+                  "Total",
+                  totals.totalKg.toFixed(3),
+                  totals.farmerCount,
+                  totals.purchaseCount,
+                  totals.lineCount,
+                ].map((value, i) => (
+                  <BodyText
+                    key={i}
+                    size={11}
+                    weight="bold"
+                    tone={colors.primary}
+                    style={styles.cell}
+                  >
+                    {value}
+                  </BodyText>
+                ))}
+              </View>
+            </View>
+          </ScrollView>
+        </View>
+
+        <BodyText size={10} tone={colors.muted} style={styles.noteText}>
+          * To date. — Not yet available. Swipe horizontally to see all columns.{" "}
+          {report.activeMonthsOnly
+            ? "Custom range shows matching months only."
+            : ""}
+        </BodyText>
+      </Surface>
+
+      {/* Individual farmer contribution ranking */}
+
+      <Surface style={styles.reportCard}>
+        <CardHeading
+          title="Farmer supply contributions"
+          description={`${report.farmers.length} matching farmers`}
+          icon="people-outline"
+        />
+
+        {report.farmers.length === 0 && (
+          <EmptyState
+            title="No matching farmers"
+            message="Try changing your reporting period or farmer filters."
+            icon="people-outline"
+          />
+        )}
+
+        {report.farmers.slice(0, limit).map((farmer, index) => {
+          const share = percentage(farmer.totalKg, totals.totalKg);
+
+          return (
+            <Pressable
+              key={farmer.farmerId}
+              accessibilityRole="button"
+              accessibilityLabel={`View ${farmer.farmerName} details`}
+              onPress={() => openFarmer(farmer.farmerId, report.filters)}
+              style={styles.rankingCard}
+            >
+              <View style={styles.rankingHeader}>
+                <View style={styles.rankNumber}>
+                  <BodyText size={12} weight="bold" tone={colors.primary}>
+                    {index + 1}
+                  </BodyText>
+                </View>
+
+                <View style={styles.headingContent}>
+                  <BodyText size={13} weight="bold" tone={colors.primary}>
+                    {farmer.farmerName}
+                  </BodyText>
+
+                  <BodyText size={10} tone={colors.muted}>
+                    {farmer.farmerId}
+                  </BodyText>
+                </View>
+
+                <Ionicons
+                  name="chevron-forward-outline"
+                  size={17}
+                  color={colors.secondary}
+                />
+              </View>
+
+              <View style={styles.amountRow}>
+                <BodyText size={18} weight="bold" tone={colors.primary}>
+                  {kg(farmer.totalKg)}
+                </BodyText>
+
+                <BodyText size={11} weight="semibold" tone={colors.secondary}>
+                  {share.toFixed(1)}%
+                </BodyText>
+              </View>
+
+              <View style={styles.progressTrack}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    {
+                      backgroundColor: DARK_GREEN,
+                      width: percentWidth(farmer.totalKg, totals.totalKg),
+                    },
+                  ]}
+                />
+              </View>
+
+              <BodyText size={11} tone={colors.muted}>
+                {farmer.purchaseCount} purchases
+                {" · "}
+                {farmer.lineCount} batch lines
+              </BodyText>
+
+              <BodyText size={11} tone={colors.secondary}>
+                Share of total matching supply
+              </BodyText>
+            </Pressable>
+          );
+        })}
+
+        <LoadMore
+          count={report.farmers.length}
+          limit={limit}
+          onPress={() => setLimit((previous) => previous + PAGE_SIZE)}
+        />
+      </Surface>
+    </>
+  );
+}
+
+// ==========================================
+// PURCHASE RECORDS
 // ==========================================
 
 function PurchaseRecords({ report }: { report: FarmerPeriodReport }) {
@@ -805,109 +1199,137 @@ function PurchaseRecords({ report }: { report: FarmerPeriodReport }) {
     <>
       {report.records.length === 0 && (
         <Surface style={styles.reportCard}>
-          <BodyText size={12} tone={colors.muted}>
-            No purchases match these filters.
-          </BodyText>
+          <EmptyState
+            title="No matching purchases"
+            message="Change your reporting period or filters to view other purchase records."
+            icon="receipt-outline"
+          />
         </Surface>
       )}
 
       {report.records.slice(0, limit).map((purchase) => (
         <Surface key={purchase.id} style={styles.reportCard}>
-          <View style={styles.amountRow}>
-            <BodyText
-              size={14}
-              weight="semibold"
-              tone={colors.primary}
-              style={{ flex: 1 }}
-            >
-              {purchase.farmerName}
-            </BodyText>
+          <CardHeading
+            title={purchase.farmerName}
+            description={purchase.farmerId}
+            icon="receipt-outline"
+          />
 
+          <View style={styles.purchaseDate}>
             <Ionicons
-              name="receipt-outline"
-              size={20}
+              name="calendar-outline"
+              size={16}
               color={colors.secondary}
             />
-          </View>
 
-          <BodyText size={11} tone={colors.muted}>
-            {purchase.farmerId} · {purchase.purchaseDate}
-          </BodyText>
+            <BodyText size={11} tone={colors.secondary}>
+              {purchase.purchaseDate}
+            </BodyText>
+          </View>
 
           <BodyText size={10} tone={colors.muted}>
             Purchase ID: {purchase.id}
           </BodyText>
 
+          <View style={styles.divider} />
+
+          <BodyText size={12} weight="semibold" tone={colors.primary}>
+            Purchased batch lines
+          </BodyText>
+
           {/* Preserve original purchase grouping */}
+
           {purchase.lines.map((line) => (
-            <View key={line.lineIndex} style={styles.recordLine}>
+            <View key={line.lineIndex} style={styles.batchCard}>
               <View style={styles.amountRow}>
+                <View style={styles.batchIcon}>
+                  <Ionicons
+                    name="cube-outline"
+                    size={17}
+                    color={colors.secondary}
+                  />
+                </View>
+
                 <BodyText
                   size={12}
                   weight="semibold"
                   tone={colors.primary}
-                  style={{ flex: 1 }}
+                  style={styles.flexText}
                 >
                   {line.batchId}
                 </BodyText>
 
-                <BodyText size={12} weight="semibold" tone={colors.primary}>
+                <BodyText size={13} weight="bold" tone={colors.primary}>
                   {kg(line.quantityKg)}
                 </BodyText>
               </View>
 
-              <BodyText size={11} tone={colors.muted}>
-                Class {line.classification} · {line.silkwormCode}
-              </BodyText>
+              <View style={styles.badgeRow}>
+                <View style={styles.classBadge}>
+                  <View
+                    style={[
+                      styles.legendDot,
+                      {
+                        backgroundColor: CLASS_COLORS[line.classification],
+                      },
+                    ]}
+                  />
+
+                  <BodyText size={11} weight="semibold" tone={colors.secondary}>
+                    Class {line.classification}
+                  </BodyText>
+                </View>
+
+                <View style={styles.codeBadge}>
+                  <BodyText size={11} tone={colors.secondary}>
+                    {line.silkwormCode}
+                  </BodyText>
+                </View>
+              </View>
             </View>
           ))}
 
-          <AmountRow label="Matching supply" amount={purchase.totalKg} />
+          <View style={styles.matchingTotal}>
+            <AmountRow label="Matching supply" amount={purchase.totalKg} />
+          </View>
 
           <BodyText size={11} tone={colors.muted}>
             {purchase.lines.length} of {purchase.originalLineCount} purchase
             lines shown
           </BodyText>
 
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => openFarmer(purchase.farmerId, report.filters)}
-            style={styles.detailLink}
-          >
-            <BodyText size={12} weight="semibold" tone={colors.primary}>
-              View farmer details
-            </BodyText>
-
-            <Ionicons
-              name="chevron-forward-outline"
-              size={17}
-              color={colors.primary}
-            />
-          </Pressable>
+          <FarmerDetailLink
+            farmerId={purchase.farmerId}
+            farmerName={purchase.farmerName}
+            filters={report.filters}
+          />
         </Surface>
       ))}
 
       <LoadMore
         count={report.records.length}
         limit={limit}
-        onPress={() => setLimit((value) => value + PAGE_SIZE)}
+        onPress={() => setLimit((previous) => previous + PAGE_SIZE)}
       />
     </>
   );
 }
 
 // ==========================================
-// MAIN FARMER ANALYTICS REPORT SECTION
+// MAIN FARMER ANALYTICS REPORT
 // ==========================================
 
 export default function FarmerAnalyticsReportSection() {
   const [purchases, setPurchases] = useState<AnalyticsPurchase[]>([]);
 
   const [loading, setLoading] = useState(true);
+
   const [error, setError] = useState("");
+
   const [invalidCount, setInvalidCount] = useState(0);
 
-  // Philippine calendar reporting cutoff.
+  const [retryKey, setRetryKey] = useState(0);
+
   const [now, setNow] = useState(Date.now);
 
   const current = currentFarmerPeriod(now);
@@ -922,7 +1344,6 @@ export default function FarmerAnalyticsReportSection() {
 
   const [view, setView] = useState<ReportView>("Graphs");
 
-  // Retain the existing custom date and farmer filters.
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
 
@@ -934,8 +1355,9 @@ export default function FarmerAnalyticsReportSection() {
 
   const [silkwormCode, setSilkwormCode] = useState<SilkwormCode | "All">("All");
 
-  // Same Firestore listener.
-  // No new writes or collections.
+  // Existing read-only purchase listener.
+  // No new Firestore writes or collections.
+
   useEffect(() => {
     return subscribeToAnalyticsPurchases(
       (items, excluded) => {
@@ -949,15 +1371,17 @@ export default function FarmerAnalyticsReportSection() {
       (caught) => {
         console.error("Farmer analytics error:", caught);
 
-        setError("Unable to load farmer purchases. Check read permissions.");
+        setError(
+          "Unable to load farmer purchases. Check read permissions or your connection.",
+        );
 
         setLoading(false);
       },
     );
-  }, []);
+  }, [retryKey]);
 
-  // Refresh the reporting cutoff.
-  // Preserve the user's selected historical period.
+  // Preserve existing Philippine calendar cutoff.
+
   useEffect(() => {
     const refresh = () => setNow(Date.now());
 
@@ -976,7 +1400,7 @@ export default function FarmerAnalyticsReportSection() {
   }, []);
 
   // ========================================
-  // AVAILABLE REPORTING YEARS AND MONTHS
+  // REPORTING PERIOD
   // ========================================
 
   const years = useMemo(
@@ -990,36 +1414,30 @@ export default function FarmerAnalyticsReportSection() {
 
   const month = Math.min(selectedMonth, monthLimit);
 
-  const period = useMemo<FarmerReportingPeriod>(
-    () =>
-      mode === "custom"
-        ? { mode, dateFrom, dateTo }
-        : mode === "annual"
-          ? { mode, year }
-          : { mode, year, month },
-    [mode, year, month, dateFrom, dateTo],
+  const period: FarmerReportingPeriod =
+    mode === "custom"
+      ? { mode, dateFrom, dateTo }
+      : mode === "annual"
+        ? { mode, year }
+        : { mode, year, month };
+
+  // Existing reporting service.
+  // All views use the same filtered data.
+
+  const report = buildFarmerPeriodReport(
+    purchases,
+    period,
+    {
+      classification,
+      silkwormCode,
+      farmerSearch,
+    },
+    now,
   );
 
-  // All graphs, records and summaries share
-  // the same filtered report results.
-  const report = useMemo(
-    () =>
-      buildFarmerPeriodReport(
-        purchases,
-        period,
-        {
-          classification,
-          silkwormCode,
-          farmerSearch,
-        },
-        now,
-      ),
-    [purchases, period, classification, silkwormCode, farmerSearch, now],
-  );
+  // Reset selected graph periods and pagination
+  // when filters change, not on data refresh.
 
-  // Remount detail views when filters change.
-  // Snapshot refreshes do not reset the
-  // user's expanded display limit.
   const filterKey = JSON.stringify([
     mode,
     year,
@@ -1036,10 +1454,13 @@ export default function FarmerAnalyticsReportSection() {
   }
 
   function clearFilters() {
+    const latest = currentFarmerPeriod(Date.now());
+
+    setNow(Date.now());
     setMode("monthly");
 
-    setSelectedYear(current.year);
-    setSelectedMonth(current.month);
+    setSelectedYear(latest.year);
+    setSelectedMonth(latest.month);
 
     setDateFrom("");
     setDateTo("");
@@ -1051,8 +1472,14 @@ export default function FarmerAnalyticsReportSection() {
     setDropdown(null);
   }
 
+  function retryReports() {
+    setLoading(true);
+    setError("");
+    setRetryKey((previous) => previous + 1);
+  }
+
   // ========================================
-  // EXISTING LOADING AND ERROR STATES
+  // LOADING AND ERROR STATES
   // ========================================
 
   if (loading) {
@@ -1060,8 +1487,17 @@ export default function FarmerAnalyticsReportSection() {
       <Surface style={styles.stateCard}>
         <ActivityIndicator color={colors.primary} size="large" />
 
-        <BodyText size={13} tone={colors.muted} style={styles.stateText}>
-          Loading farmer purchases...
+        <BodyText
+          size={14}
+          weight="bold"
+          tone={colors.primary}
+          style={styles.stateText}
+        >
+          Loading farmer reports
+        </BodyText>
+
+        <BodyText size={12} tone={colors.muted} style={styles.centerText}>
+          Retrieving original farmer purchase records.
         </BodyText>
       </Surface>
     );
@@ -1070,18 +1506,34 @@ export default function FarmerAnalyticsReportSection() {
   if (error) {
     return (
       <Surface style={styles.stateCard}>
-        <BodyText size={13} tone={colors.danger}>
+        <Ionicons name="alert-circle-outline" size={34} color={colors.danger} />
+
+        <BodyText size={15} weight="bold" tone={colors.primary}>
+          Farmer reports unavailable
+        </BodyText>
+
+        <BodyText size={12} tone={colors.muted} style={styles.centerText}>
           {error}
         </BodyText>
+
+        <Pressable
+          accessibilityRole="button"
+          onPress={retryReports}
+          style={styles.retryButton}
+        >
+          <Ionicons name="refresh-outline" size={17} color={colors.surface} />
+
+          <BodyText size={12} weight="semibold" tone={colors.surface}>
+            Try again
+          </BodyText>
+        </Pressable>
       </Surface>
     );
   }
 
   return (
     <View>
-      {/* ===================================
-          REPORTING PERIOD
-          =================================== */}
+      {/* Reporting period */}
 
       <View style={styles.section}>
         <SectionHeading
@@ -1090,6 +1542,11 @@ export default function FarmerAnalyticsReportSection() {
         />
 
         <Surface style={styles.filterCard}>
+          <CardHeading
+            title="Select reporting period"
+            icon="calendar-outline"
+          />
+
           <View style={styles.chipRow}>
             {(["monthly", "annual", "custom"] as const).map((item) => (
               <Choice
@@ -1112,7 +1569,6 @@ export default function FarmerAnalyticsReportSection() {
 
           {mode === "custom" ? (
             <>
-              {/* Existing manual date range */}
               <BodyText
                 size={12}
                 weight="semibold"
@@ -1123,26 +1579,44 @@ export default function FarmerAnalyticsReportSection() {
               </BodyText>
 
               <View style={styles.dateRow}>
-                <TextInput
-                  value={dateFrom}
-                  onChangeText={setDateFrom}
-                  placeholder="From YYYY-MM-DD"
-                  placeholderTextColor="#9BA79D"
-                  maxLength={10}
-                  style={[styles.input, styles.dateInput]}
-                />
+                <View style={styles.dateColumn}>
+                  <BodyText size={11} tone={colors.secondary}>
+                    From
+                  </BodyText>
 
-                <TextInput
-                  value={dateTo}
-                  onChangeText={setDateTo}
-                  placeholder="To YYYY-MM-DD"
-                  placeholderTextColor="#9BA79D"
-                  maxLength={10}
-                  style={[styles.input, styles.dateInput]}
-                />
+                  <TextInput
+                    accessibilityLabel="Purchase start date"
+                    value={dateFrom}
+                    onChangeText={setDateFrom}
+                    placeholder="YYYY-MM-DD"
+                    placeholderTextColor="#9BA79D"
+                    maxLength={10}
+                    autoCorrect={false}
+                    autoCapitalize="none"
+                    style={styles.input}
+                  />
+                </View>
+
+                <View style={styles.dateColumn}>
+                  <BodyText size={11} tone={colors.secondary}>
+                    To
+                  </BodyText>
+
+                  <TextInput
+                    accessibilityLabel="Purchase end date"
+                    value={dateTo}
+                    onChangeText={setDateTo}
+                    placeholder="YYYY-MM-DD"
+                    placeholderTextColor="#9BA79D"
+                    maxLength={10}
+                    autoCorrect={false}
+                    autoCapitalize="none"
+                    style={styles.input}
+                  />
+                </View>
               </View>
 
-              <BodyText size={11} tone={colors.muted}>
+              <BodyText size={11} tone={colors.muted} style={styles.noteText}>
                 Blank From includes all earlier dates. Blank To means today (
                 {farmerToday(now)}).
               </BodyText>
@@ -1177,9 +1651,9 @@ export default function FarmerAnalyticsReportSection() {
                   label="Month"
                   value={month}
                   options={FARMER_MONTH_NAMES.slice(0, monthLimit).map(
-                    (label, i) => ({
+                    (label, index) => ({
                       label,
-                      value: i + 1,
+                      value: index + 1,
                     }),
                   )}
                   expanded={dropdown === "month"}
@@ -1194,21 +1668,33 @@ export default function FarmerAnalyticsReportSection() {
           )}
 
           {report ? (
-            <BodyText size={11} tone={colors.muted} style={styles.scaleLabel}>
-              {report.label}
-              {report.toDate ? " · To date" : ""}
-            </BodyText>
+            <View style={styles.activePeriodBox}>
+              <Ionicons
+                name="calendar-outline"
+                size={20}
+                color={colors.primary}
+              />
+
+              <View style={styles.headingContent}>
+                <BodyText size={13} weight="bold" tone={colors.primary}>
+                  {report.label}
+                </BodyText>
+
+                <BodyText size={11} tone={colors.secondary}>
+                  Philippine time
+                  {report.toDate ? " · To date" : ""}
+                </BodyText>
+              </View>
+            </View>
           ) : (
-            <BodyText size={11} tone={colors.danger} style={styles.scaleLabel}>
+            <Notice warning>
               Use valid YYYY-MM-DD dates, with From no later than To or today.
-            </BodyText>
+            </Notice>
           )}
         </Surface>
       </View>
 
-      {/* ===================================
-          EXISTING FARMER FILTERS
-          =================================== */}
+      {/* Farmer filters */}
 
       <View style={styles.section}>
         <SectionHeading
@@ -1218,13 +1704,33 @@ export default function FarmerAnalyticsReportSection() {
 
         <Surface style={styles.filterCard}>
           <View style={styles.filterHeader}>
-            <BodyText size={12} weight="semibold" tone={colors.primary}>
-              Purchase records
-            </BodyText>
+            <View style={styles.headingIcon}>
+              <Ionicons
+                name="options-outline"
+                size={21}
+                color={colors.primary}
+              />
+            </View>
 
-            <Pressable accessibilityRole="button" onPress={clearFilters}>
-              <BodyText size={12} weight="semibold" tone={colors.secondary}>
-                Clear filters
+            <View style={styles.headingContent}>
+              <BodyText size={14} weight="bold" tone={colors.primary}>
+                Purchase filters
+              </BodyText>
+            </View>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={clearFilters}
+              style={styles.resetButton}
+            >
+              <Ionicons
+                name="refresh-outline"
+                size={15}
+                color={colors.secondary}
+              />
+
+              <BodyText size={11} weight="semibold" tone={colors.secondary}>
+                Reset
               </BodyText>
             </Pressable>
           </View>
@@ -1233,15 +1739,45 @@ export default function FarmerAnalyticsReportSection() {
             Farmer name or ID
           </BodyText>
 
-          <TextInput
-            value={farmerSearch}
-            onChangeText={setFarmerSearch}
-            placeholder="Search farmer"
-            placeholderTextColor="#9BA79D"
-            style={styles.input}
-          />
+          <View style={styles.searchBox}>
+            <Ionicons
+              name="search-outline"
+              size={19}
+              color={colors.secondary}
+            />
 
-          <BodyText size={12} weight="semibold" tone={colors.primary}>
+            <TextInput
+              accessibilityLabel="Search farmer name or ID"
+              value={farmerSearch}
+              onChangeText={setFarmerSearch}
+              placeholder="Search farmer"
+              placeholderTextColor="#9BA79D"
+              autoCorrect={false}
+              style={styles.searchInput}
+            />
+
+            {farmerSearch !== "" && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear farmer search"
+                onPress={() => setFarmerSearch("")}
+                style={styles.clearSearch}
+              >
+                <Ionicons
+                  name="close-circle"
+                  size={19}
+                  color={colors.secondary}
+                />
+              </Pressable>
+            )}
+          </View>
+
+          <BodyText
+            size={12}
+            weight="semibold"
+            tone={colors.primary}
+            style={styles.codeHeading}
+          >
             Cocoon classification
           </BodyText>
 
@@ -1267,7 +1803,7 @@ export default function FarmerAnalyticsReportSection() {
 
           <ScrollView
             horizontal
-            showsHorizontalScrollIndicator={false}
+            showsHorizontalScrollIndicator
             nestedScrollEnabled
             contentContainerStyle={styles.codeRow}
           >
@@ -1280,34 +1816,57 @@ export default function FarmerAnalyticsReportSection() {
               />
             ))}
           </ScrollView>
+
+          {report && (
+            <View style={styles.filterResult}>
+              <Ionicons
+                name="filter-outline"
+                size={16}
+                color={colors.secondary}
+              />
+
+              <BodyText size={11} weight="semibold" tone={colors.secondary}>
+                {report.totals.purchaseCount} matching purchases ·{" "}
+                {report.totals.farmerCount} farmers
+              </BodyText>
+            </View>
+          )}
         </Surface>
       </View>
 
-      {/* ===================================
-          DATA QUALITY WARNINGS
-          =================================== */}
+      {/* Data quality warnings */}
 
       {invalidCount > 0 && (
-        <BodyText size={11} tone={colors.danger} style={styles.warning}>
+        <Notice warning>
           {invalidCount} invalid purchase record(s) excluded across loaded
           records. Totals may be incomplete.
-        </BodyText>
+        </Notice>
       )}
 
       {!!report?.futurePurchaseCount && (
-        <BodyText size={11} tone={colors.danger} style={styles.warning}>
+        <Notice warning>
           {report.futurePurchaseCount} future-dated purchase record(s) excluded
           across loaded records.
-        </BodyText>
+        </Notice>
       )}
 
-      {/* Do not display misleading zero totals
-          when the custom dates are invalid. */}
+      {/* Invalid dates do not display zero totals */}
+
+      {!report && (
+        <Surface style={styles.stateCard}>
+          <EmptyState
+            title="Check reporting dates"
+            message="Enter a valid date range or reset your report filters."
+            icon="calendar-outline"
+          />
+        </Surface>
+      )}
+
+      {/* Valid report content */}
+
       {report && (
         <>
-          {/* =================================
-              FARMER SUPPLY SUMMARY
-              ================================= */}
+          {/* Summary */}
 
           <View style={styles.section}>
             <SectionHeading
@@ -1317,21 +1876,42 @@ export default function FarmerAnalyticsReportSection() {
               } · Genuine purchases only`}
             />
 
-            <View style={styles.statsRow}>
-              <StatCard
-                title="Cocoon supply"
-                value={kg(report.totals.totalKg)}
-                icon="leaf-outline"
-              />
+            <View style={styles.heroCard}>
+              <View style={styles.heroHeader}>
+                <View style={styles.heroIcon}>
+                  <Ionicons name="leaf-outline" size={24} color="#FFFFFF" />
+                </View>
 
-              <StatCard
-                title="Supplying farmers"
-                value={String(report.totals.farmerCount)}
-                icon="people-outline"
-              />
+                <View style={styles.headingContent}>
+                  <BodyText size={12} weight="semibold" tone="#DCEBDD">
+                    Total cocoon supply
+                  </BodyText>
+
+                  <BodyText size={11} tone="#DCEBDD">
+                    Matching farmer purchases
+                  </BodyText>
+                </View>
+              </View>
+
+              <BodyText
+                size={30}
+                weight="bold"
+                tone="#FFFFFF"
+                style={styles.heroValue}
+              >
+                {kg(report.totals.totalKg)}
+              </BodyText>
+
+              <View style={styles.heroFooter}>
+                <Ionicons name="people-outline" size={17} color="#DCEBDD" />
+
+                <BodyText size={12} tone="#DCEBDD">
+                  {report.totals.farmerCount} supplying farmers
+                </BodyText>
+              </View>
             </View>
 
-            <View style={[styles.statsRow, { marginTop: 10 }]}>
+            <View style={styles.statsRow}>
               <StatCard
                 title="Purchase records"
                 value={String(report.totals.purchaseCount)}
@@ -1344,38 +1924,83 @@ export default function FarmerAnalyticsReportSection() {
                 icon="cube-outline"
               />
             </View>
-          </View>
 
-          {/* =================================
-              FARMER REPORT VIEW SELECTOR
-              ================================= */}
-
-          <View style={[styles.chipRow, { marginTop: 24 }]}>
-            {(["Graphs", "Supply Report", "Records"] as const).map((item) => (
-              <Choice
-                key={item}
-                label={item}
-                active={view === item}
-                onPress={() => setView(item)}
+            <Surface style={styles.reportCard}>
+              <CardHeading
+                title="Cocoon classification"
+                description="Percentage of matching supply"
+                icon="pie-chart-outline"
               />
-            ))}
+
+              <ClassificationBreakdown
+                classification={report.totals.classificationKg}
+                total={report.totals.totalKg}
+              />
+            </Surface>
           </View>
 
-          {/* =================================
-              GRAPHS
-              ================================= */}
+          {report.totals.purchaseCount === 0 && (
+            <Notice>
+              No purchases match these filters. Try another reporting period or
+              farmer selection.
+            </Notice>
+          )}
+
+          {/* Report view selector */}
+
+          <View style={styles.section}>
+            <SectionHeading
+              title="Detailed reports"
+              caption="View charts, supply totals or purchase records"
+            />
+
+            <View style={styles.reportTabs}>
+              {(["Graphs", "Supply Report", "Records"] as const).map((item) => (
+                <Pressable
+                  key={item}
+                  accessibilityRole="button"
+                  accessibilityState={{
+                    selected: view === item,
+                  }}
+                  onPress={() => setView(item)}
+                  style={[styles.reportTab, view === item && styles.activeChip]}
+                >
+                  <Ionicons
+                    name={
+                      item === "Graphs"
+                        ? "bar-chart-outline"
+                        : item === "Supply Report"
+                          ? "document-text-outline"
+                          : "receipt-outline"
+                    }
+                    size={19}
+                    color={view === item ? colors.surface : colors.secondary}
+                  />
+
+                  <BodyText
+                    size={11}
+                    weight="semibold"
+                    tone={view === item ? colors.surface : colors.secondary}
+                  >
+                    {item}
+                  </BodyText>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+
+          {/* Graph view */}
 
           {view === "Graphs" && (
             <>
-              {/* New supply trend graph */}
               <View style={styles.section}>
                 <SectionHeading
                   title={
                     mode === "monthly"
-                      ? "Monthly farmer supply trend"
+                      ? "Monthly farmer supply"
                       : mode === "annual"
-                        ? "Annual farmer supply trend"
-                        : "Custom farmer supply trend"
+                        ? "Annual farmer supply"
+                        : "Custom farmer supply"
                   }
                   caption={
                     mode === "monthly"
@@ -1386,17 +2011,17 @@ export default function FarmerAnalyticsReportSection() {
                   }
                 />
 
-                <SupplyTrend key={filterKey} report={report} />
+                <SupplyTrend key={`trend-${filterKey}`} report={report} />
               </View>
 
-              {/* Original stacked ranking chart */}
               <View style={styles.section}>
                 <SectionHeading
-                  title="Farmer supply ranking"
-                  caption="Quantity by farmer and Cocoon classification"
+                  title="Supplier comparison"
+                  caption="Compare recorded farmer supply quantities"
                 />
 
                 <FarmerChart
+                  key={`farmers-${filterKey}`}
                   farmers={report.farmers}
                   filters={report.filters}
                 />
@@ -1404,9 +2029,7 @@ export default function FarmerAnalyticsReportSection() {
             </>
           )}
 
-          {/* =================================
-              MONTHLY / ANNUAL SUPPLY REPORT
-              ================================= */}
+          {/* Supply report view */}
 
           {view === "Supply Report" && (
             <View style={styles.section}>
@@ -1425,9 +2048,7 @@ export default function FarmerAnalyticsReportSection() {
             </View>
           )}
 
-          {/* =================================
-              MONTHLY / ANNUAL PURCHASE RECORDS
-              ================================= */}
+          {/* Purchase records view */}
 
           {view === "Records" && (
             <View style={styles.section}>
@@ -1442,19 +2063,26 @@ export default function FarmerAnalyticsReportSection() {
         </>
       )}
 
-      {/* Existing data counting explanation */}
+      {/* Existing report calculation explanation */}
+
       <View style={styles.footerNote}>
         <Ionicons
           name="information-circle-outline"
-          size={17}
+          size={20}
           color={colors.secondary}
         />
 
-        <BodyText size={11} tone={colors.secondary} style={styles.footerText}>
-          Farmer supply is calculated only from original Farmer Purchase lines.
-          Opening Stock, general Stock-In, and Production are excluded. Purchase
-          dates determine the reporting period.
-        </BodyText>
+        <View style={styles.headingContent}>
+          <BodyText size={12} weight="semibold" tone={colors.primary}>
+            How farmer supply is calculated
+          </BodyText>
+
+          <BodyText size={11} tone={colors.secondary} style={styles.noteText}>
+            Farmer supply is calculated only from original Farmer Purchase
+            lines. Opening Stock, general Stock-In and Production are excluded.
+            Purchase dates determine the reporting period.
+          </BodyText>
+        </View>
       </View>
     </View>
   );
@@ -1466,81 +2094,132 @@ export default function FarmerAnalyticsReportSection() {
 
 const styles = StyleSheet.create({
   section: {
-    marginTop: 28,
+    marginTop: 27,
   },
 
-  statsRow: {
+  flexText: {
+    flex: 1,
+  },
+
+  centerText: {
+    textAlign: "center",
+    lineHeight: 19,
+  },
+
+  noteText: {
+    lineHeight: 18,
+  },
+
+  cardHeading: {
     flexDirection: "row",
+    alignItems: "center",
     gap: 10,
   },
 
-  statCard: {
+  headingContent: {
     flex: 1,
-    padding: 15,
+    minWidth: 0,
+    gap: 4,
   },
 
-  statIcon: {
-    width: 35,
-    height: 35,
-    backgroundColor: colors.primarySoft,
-    borderRadius: 11,
+  headingIcon: {
+    width: 41,
+    height: 41,
+    borderRadius: 12,
+    backgroundColor: LIGHT_GREEN,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 11,
-  },
-
-  statValue: {
-    marginVertical: 7,
   },
 
   filterCard: {
     padding: 16,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
 
   filterHeader: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 15,
+    gap: 10,
+    marginBottom: 17,
+  },
+
+  resetButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    padding: 8,
   },
 
   input: {
-    minHeight: 47,
+    minHeight: 48,
     borderWidth: 1,
     borderColor: colors.border,
-    backgroundColor: colors.surface,
-    borderRadius: radius.small,
+    backgroundColor: "#F7F9F6",
+    borderRadius: 11,
     paddingHorizontal: 11,
     fontSize: 12,
     color: colors.text,
-    marginTop: 9,
-    marginBottom: 17,
+    marginTop: 8,
+    marginBottom: 14,
   },
 
   dateRow: {
     flexDirection: "row",
-    gap: 8,
+    gap: 9,
+    marginTop: 12,
   },
 
-  dateInput: {
+  dateColumn: {
     flex: 1,
     minWidth: 0,
+  },
+
+  searchBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 11,
+    backgroundColor: "#F7F9F6",
+    minHeight: 49,
+    paddingHorizontal: 12,
+    marginTop: 9,
+  },
+
+  searchInput: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 13,
+    color: colors.text,
+    paddingVertical: 12,
+  },
+
+  clearSearch: {
+    padding: 6,
   },
 
   chipRow: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 8,
-    marginTop: 10,
+    marginTop: 11,
   },
 
   chip: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
     paddingHorizontal: 13,
-    paddingVertical: 10,
-    borderRadius: 10,
+    paddingVertical: 11,
+    minHeight: 43,
+    borderRadius: 11,
     borderWidth: 1,
     borderColor: colors.border,
-    backgroundColor: colors.surface,
+    backgroundColor: "#F7F9F6",
   },
 
   activeChip: {
@@ -1554,36 +2233,185 @@ const styles = StyleSheet.create({
 
   codeRow: {
     gap: 8,
-    paddingTop: 10,
-    paddingBottom: 3,
+    paddingTop: 11,
+    paddingBottom: 6,
   },
 
-  warning: {
-    marginTop: 16,
-    lineHeight: 18,
+  dropdownRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+    marginTop: 17,
   },
 
-  chartCard: {
-    padding: 16,
+  dropdownColumn: {
+    flex: 1,
+    minWidth: 0,
+    gap: 8,
   },
 
-  chartHeading: {
+  dropdown: {
+    minHeight: 49,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 11,
+    backgroundColor: "#F7F9F6",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+  },
+
+  expandedDropdown: {
+    borderColor: colors.secondary,
+  },
+
+  dropdownList: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 11,
+    overflow: "hidden",
+    backgroundColor: colors.surface,
+  },
+
+  dropdownOption: {
+    minHeight: 44,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
 
+  activePeriodBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    padding: 13,
+    marginTop: 16,
+    backgroundColor: LIGHT_GREEN,
+    borderWidth: 1,
+    borderColor: GREEN_BORDER,
+    borderRadius: 12,
+  },
+
+  filterResult: {
+    marginTop: 15,
+    padding: 11,
+    backgroundColor: LIGHT_GREEN,
+    borderRadius: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+
+  heroCard: {
+    backgroundColor: DARK_GREEN,
+    borderRadius: 18,
+    padding: 19,
+    marginBottom: 12,
+    gap: 13,
+  },
+
+  heroHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+
+  heroIcon: {
+    width: 43,
+    height: 43,
+    borderRadius: 13,
+    backgroundColor: "#3D5846",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  heroValue: {
+    letterSpacing: -0.7,
+  },
+
+  heroFooter: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: "#526B59",
+  },
+
+  statsRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginBottom: 12,
+  },
+
+  statCard: {
+    flex: 1,
+    minWidth: 0,
+    padding: 15,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+
+  statIcon: {
+    width: 41,
+    height: 41,
+    backgroundColor: LIGHT_GREEN,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 12,
+  },
+
+  statValue: {
+    marginVertical: 8,
+  },
+
+  reportTabs: {
+    flexDirection: "row",
+    gap: 5,
+    backgroundColor: "#EDF2EB",
+    padding: 5,
+    borderRadius: 13,
+  },
+
+  reportTab: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 62,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 5,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "transparent",
+  },
+
+  chartCard: {
+    padding: 16,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+
   legendRow: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 16,
-    marginTop: 12,
+    gap: 14,
+    marginTop: 15,
   },
 
   legendItem: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 7,
   },
 
   legendDot: {
@@ -1593,25 +2421,27 @@ const styles = StyleSheet.create({
   },
 
   scaleLabel: {
-    marginTop: 12,
+    marginTop: 14,
   },
 
   chartScrollContent: {
-    paddingTop: 10,
-    paddingBottom: 4,
-    gap: 5,
+    paddingTop: 12,
+    paddingBottom: 7,
+    gap: 6,
   },
 
   farmerColumn: {
-    width: 70,
+    width: 72,
     alignItems: "center",
-    paddingHorizontal: 4,
-    paddingVertical: 7,
-    borderRadius: 9,
+    paddingHorizontal: 5,
+    paddingVertical: 8,
+    borderRadius: 10,
+    minHeight: CHART_HEIGHT + 47,
+    gap: 4,
   },
 
   selectedColumn: {
-    backgroundColor: colors.primarySoft,
+    backgroundColor: LIGHT_GREEN,
   },
 
   barArea: {
@@ -1622,11 +2452,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
-    marginBottom: 8,
+    marginBottom: 7,
   },
 
   stackedBar: {
-    width: 22,
+    width: 27,
     flexDirection: "column-reverse",
     overflow: "hidden",
     borderTopLeftRadius: 5,
@@ -1639,113 +2469,21 @@ const styles = StyleSheet.create({
 
   selectedDetails: {
     marginTop: 15,
-    padding: 12,
-    borderRadius: radius.small,
-    backgroundColor: colors.primarySoft,
-    gap: 5,
-  },
-
-  detailLink: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: 12,
-  },
-
-  chartHint: {
-    marginTop: 11,
-  },
-
-  emptyChart: {
-    paddingVertical: 38,
-    alignItems: "center",
-  },
-
-  stateCard: {
-    marginTop: 25,
-    padding: 28,
-    alignItems: "center",
-  },
-
-  stateText: {
-    marginTop: 12,
-    textAlign: "center",
-  },
-
-  footerNote: {
-    marginTop: 27,
-    marginBottom: 12,
-    padding: 13,
-    borderRadius: radius.small,
-    backgroundColor: colors.primarySoft,
-    flexDirection: "row",
-    alignItems: "flex-start",
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: GREEN_BORDER,
+    backgroundColor: LIGHT_GREEN,
     gap: 9,
   },
 
-  footerText: {
-    flex: 1,
-    lineHeight: 18,
+  breakdownGroup: {
+    gap: 13,
+    marginVertical: 5,
   },
 
-  // ========================================
-  // NEW REPORTING DROPDOWNS
-  // ========================================
-
-  dropdownRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 10,
-    marginTop: 16,
-  },
-
-  dropdownColumn: {
-    flex: 1,
-    minWidth: 0,
-    gap: 8,
-  },
-
-  dropdown: {
-    minHeight: 48,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 10,
-    backgroundColor: colors.surface,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-
-  dropdownList: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 10,
-    overflow: "hidden",
-    backgroundColor: colors.surface,
-  },
-
-  dropdownOption: {
-    minHeight: 44,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-
-  // ========================================
-  // FARMER SUPPLY REPORTS AND RECORDS
-  // ========================================
-
-  reportCard: {
-    padding: 16,
-    gap: 9,
-    marginBottom: 12,
+  breakdownItem: {
+    gap: 7,
   },
 
   amountRow: {
@@ -1755,46 +2493,277 @@ const styles = StyleSheet.create({
     gap: 8,
   },
 
-  recordLine: {
-    borderTopWidth: StyleSheet.hairlineWidth,
+  progressRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+  },
+
+  progressTrack: {
+    flex: 1,
+    minHeight: 8,
+    height: 8,
+    borderRadius: 5,
+    overflow: "hidden",
+    backgroundColor: "#DCE5DA",
+  },
+
+  progressFill: {
+    height: "100%",
+    borderRadius: 5,
+  },
+
+  percentLabel: {
+    minWidth: 43,
+    textAlign: "right",
+  },
+
+  chartHint: {
+    marginTop: 13,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 7,
+  },
+
+  detailLink: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 6,
+    borderTopWidth: 1,
     borderTopColor: colors.border,
-    paddingVertical: 10,
-    gap: 5,
+    paddingTop: 13,
+    minHeight: 42,
+  },
+
+  emptyState: {
+    alignItems: "center",
+    paddingHorizontal: 13,
+    paddingVertical: 23,
+    gap: 9,
+  },
+
+  emptyIcon: {
+    width: 53,
+    height: 53,
+    borderRadius: 16,
+    backgroundColor: LIGHT_GREEN,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 4,
+  },
+
+  stateCard: {
+    marginTop: 24,
+    padding: 26,
+    alignItems: "center",
+    borderRadius: 17,
+    gap: 11,
+  },
+
+  stateText: {
+    marginTop: 10,
+    textAlign: "center",
+  },
+
+  retryButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.primary,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderRadius: 11,
+    gap: 7,
+    marginTop: 5,
+  },
+
+  notice: {
+    marginTop: 13,
+    padding: 13,
+    borderRadius: 11,
+    backgroundColor: LIGHT_GREEN,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 9,
+  },
+
+  warningNotice: {
+    backgroundColor: AMBER_LIGHT,
+  },
+
+  noticeText: {
+    flex: 1,
+    lineHeight: 18,
+  },
+
+  reportCard: {
+    padding: 16,
+    gap: 12,
+    marginBottom: 12,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+
+  totalBox: {
+    backgroundColor: DARK_GREEN,
+    padding: 15,
+    borderRadius: 13,
+    gap: 7,
+    marginTop: 5,
+  },
+
+  tableContainer: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 10,
+    overflow: "hidden",
   },
 
   tableRow: {
     flexDirection: "row",
-    minHeight: 42,
+    minHeight: 44,
     alignItems: "center",
+    backgroundColor: colors.surface,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
   },
 
   tableHeader: {
-    backgroundColor: colors.primarySoft,
+    backgroundColor: LIGHT_GREEN,
+  },
+
+  alternateRow: {
+    backgroundColor: "#F7F9F6",
   },
 
   cell: {
-    width: 95,
+    width: 100,
     paddingHorizontal: 8,
-    paddingVertical: 7,
+    paddingVertical: 9,
     textAlign: "right",
+  },
+
+  rankingCard: {
+    padding: 13,
+    gap: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    backgroundColor: "#F7F9F6",
+  },
+
+  rankingHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+
+  rankNumber: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: LIGHT_GREEN,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  purchaseDate: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    backgroundColor: LIGHT_GREEN,
+    alignSelf: "flex-start",
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+
+  divider: {
+    height: 1,
+    backgroundColor: colors.border,
+    marginVertical: 2,
+  },
+
+  batchCard: {
+    padding: 11,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: "#F7F9F6",
+    gap: 9,
+  },
+
+  batchIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    backgroundColor: LIGHT_GREEN,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  badgeRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 7,
+  },
+
+  classBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: LIGHT_GREEN,
+    borderRadius: 7,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+
+  codeBadge: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 7,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+
+  matchingTotal: {
+    backgroundColor: LIGHT_GREEN,
+    padding: 13,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: GREEN_BORDER,
   },
 
   loadArea: {
     alignItems: "center",
-    gap: 8,
-    paddingVertical: 8,
+    gap: 9,
+    paddingVertical: 9,
   },
 
   loadButton: {
-    minHeight: 44,
+    minHeight: 43,
+    flexDirection: "row",
     justifyContent: "center",
     alignItems: "center",
+    gap: 7,
     paddingHorizontal: 18,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 10,
-    backgroundColor: colors.surface,
+    backgroundColor: "#F7F9F6",
+  },
+
+  footerNote: {
+    marginTop: 26,
+    marginBottom: 13,
+    padding: 14,
+    borderRadius: radius.small,
+    backgroundColor: colors.primarySoft,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
   },
 });

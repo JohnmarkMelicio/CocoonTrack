@@ -41,9 +41,16 @@ import { colors, radius } from "@/theme/tokens";
 
 type ReportsSection = "operations" | "farmers";
 type DropdownField = "year" | "month";
+type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
 const COCOON_BAR = "#21372A";
 const SILK_BAR = "#8CA893";
+const OUT_BAR = "#BDA988";
+
+const GREEN_LIGHT = "#EAF2E8";
+const GREEN_BORDER = "#D8E5D5";
+const AMBER_LIGHT = "#F6F0E5";
+const AMBER_TEXT = "#896D43";
 
 const PERIODS = ["monthly", "annual"] as const;
 
@@ -104,6 +111,55 @@ function availableYears(data: AnalyticsData | null, currentYear: number) {
   );
 }
 
+function getBarHeight(value: number, maximum: number) {
+  if (maximum <= 0 || value <= 0) {
+    return 0;
+  }
+
+  return Math.max(1, Math.round((value / maximum) * CHART_HEIGHT));
+}
+
+// ==========================================
+// FILTER CHIP
+// ==========================================
+
+function FilterChip({
+  label,
+  selected,
+  icon,
+  onPress,
+}: {
+  label: string;
+  selected: boolean;
+  icon?: IconName;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={[styles.chip, selected && styles.activeChip]}
+    >
+      {icon && (
+        <Ionicons
+          name={icon}
+          size={16}
+          color={selected ? colors.surface : colors.secondary}
+        />
+      )}
+
+      <BodyText
+        size={12}
+        weight="semibold"
+        tone={selected ? colors.surface : colors.secondary}
+      >
+        {label}
+      </BodyText>
+    </Pressable>
+  );
+}
+
 // ==========================================
 // REPORTING DROPDOWN
 // ==========================================
@@ -123,6 +179,9 @@ function PeriodDropdown({
   onToggle: () => void;
   onSelect: (value: number) => void;
 }) {
+  const selectedLabel =
+    options.find((item) => item.value === value)?.label ?? String(value);
+
   return (
     <View style={styles.dropdownColumn}>
       <BodyText size={12} weight="semibold" tone={colors.primary}>
@@ -131,12 +190,13 @@ function PeriodDropdown({
 
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel={`${label}: ${selectedLabel}`}
         accessibilityState={{ expanded }}
         onPress={onToggle}
-        style={styles.dropdown}
+        style={[styles.dropdown, expanded && styles.expandedDropdown]}
       >
-        <BodyText size={12} weight="semibold" tone={colors.primary}>
-          {options.find((item) => item.value === value)?.label ?? String(value)}
+        <BodyText size={13} weight="semibold" tone={colors.primary}>
+          {selectedLabel}
         </BodyText>
 
         <Ionicons
@@ -183,7 +243,7 @@ function PeriodDropdown({
 }
 
 // ==========================================
-// EXISTING SUMMARY CARD
+// SUMMARY STATISTIC CARD
 // ==========================================
 
 function StatCard({
@@ -191,24 +251,39 @@ function StatCard({
   value,
   description,
   icon,
+  variant = "green",
 }: {
   title: string;
   value: string;
   description: string;
-  icon: React.ComponentProps<typeof Ionicons>["name"];
+  icon: IconName;
+  variant?: "green" | "amber";
 }) {
+  const amber = variant === "amber";
+
   return (
     <Surface style={styles.statCard}>
-      <View style={styles.statIcon}>
-        <Ionicons name={icon} size={19} color={colors.secondary} />
+      <View
+        style={[
+          styles.statIcon,
+          {
+            backgroundColor: amber ? AMBER_LIGHT : GREEN_LIGHT,
+          },
+        ]}
+      >
+        <Ionicons
+          name={icon}
+          size={21}
+          color={amber ? AMBER_TEXT : colors.primary}
+        />
       </View>
 
-      <BodyText size={12} tone={colors.muted}>
+      <BodyText size={12} weight="semibold" tone={colors.secondary}>
         {title}
       </BodyText>
 
       <BodyText
-        size={20}
+        size={21}
         weight="bold"
         tone={colors.primary}
         style={styles.statValue}
@@ -216,7 +291,7 @@ function StatCard({
         {value}
       </BodyText>
 
-      <BodyText size={11} tone={colors.secondary}>
+      <BodyText size={11} tone={colors.muted} style={styles.statDescription}>
         {description}
       </BodyText>
     </Surface>
@@ -224,7 +299,59 @@ function StatCard({
 }
 
 // ==========================================
-// EXISTING PRODUCTION AND MOVEMENT GRAPHS
+// INFORMATION AND WARNING PANEL
+// ==========================================
+
+function Notice({
+  children,
+  warning = false,
+}: {
+  children: React.ReactNode;
+  warning?: boolean;
+}) {
+  return (
+    <View style={[styles.notice, warning && styles.warningNotice]}>
+      <Ionicons
+        name={warning ? "alert-circle-outline" : "information-circle-outline"}
+        size={19}
+        color={warning ? AMBER_TEXT : colors.secondary}
+      />
+
+      <BodyText
+        size={11}
+        tone={warning ? AMBER_TEXT : colors.secondary}
+        style={styles.noticeText}
+      >
+        {children}
+      </BodyText>
+    </View>
+  );
+}
+
+// ==========================================
+// CHART EMPTY STATE
+// ==========================================
+
+function ChartEmptyState({ message }: { message: string }) {
+  return (
+    <View style={styles.chartEmpty}>
+      <View style={styles.emptyIcon}>
+        <Ionicons name="bar-chart-outline" size={26} color={colors.secondary} />
+      </View>
+
+      <BodyText size={13} weight="semibold" tone={colors.primary}>
+        No recorded activity
+      </BodyText>
+
+      <BodyText size={12} tone={colors.muted} style={styles.centerText}>
+        {message}
+      </BodyText>
+    </View>
+  );
+}
+
+// ==========================================
+// PRODUCTION AND STOCK MOVEMENT CHARTS
 // ==========================================
 
 function PeriodActivityChart({
@@ -274,7 +401,7 @@ function PeriodActivityChart({
         },
         {
           label: "Stock-Out",
-          color: "#BDA988",
+          color: OUT_BAR,
           field: "stockOutKg",
         },
       ];
@@ -292,22 +419,22 @@ function PeriodActivityChart({
     ),
   );
 
-  function barHeight(value: number): number {
-    if (maximum <= 0 || value <= 0) {
-      return 0;
-    }
-
-    return Math.max(4, Math.round((value / maximum) * CHART_HEIGHT));
-  }
-
   return (
     <Surface style={styles.chartCard}>
       <View style={styles.chartHeading}>
-        <BodyText size={13} weight="semibold" tone={colors.primary}>
-          {production ? "Production (kg)" : "Stock movements (kg)"}
-        </BodyText>
+        <View style={styles.headingContent}>
+          <BodyText size={15} weight="bold" tone={colors.primary}>
+            {production ? "Production volume" : "Stock movement volume"}
+          </BodyText>
 
-        <Ionicons name="bar-chart-outline" size={19} color={colors.secondary} />
+          <BodyText size={11} tone={colors.muted}>
+            Quantities in kilograms
+          </BodyText>
+        </View>
+
+        <View style={styles.chartIcon}>
+          <Ionicons name="bar-chart-outline" size={20} color={colors.primary} />
+        </View>
       </View>
 
       <View style={styles.legendRow}>
@@ -322,15 +449,17 @@ function PeriodActivityChart({
         ))}
       </View>
 
-      <BodyText size={10} tone={colors.muted} style={styles.scaleLabel}>
-        {maximum > 0
-          ? `Highest plotted value: ${kg(maximum)}`
-          : "No activity recorded in this selection"}
+      {maximum <= 0 && (
+        <ChartEmptyState message="No positive quantities are available for this reporting period." />
+      )}
+
+      <BodyText size={11} tone={colors.muted} style={styles.scaleLabel}>
+        Highest plotted value: {kg(maximum)}
       </BodyText>
 
       <ScrollView
         horizontal
-        showsHorizontalScrollIndicator={false}
+        showsHorizontalScrollIndicator
         contentContainerStyle={styles.chartScrollContent}
         nestedScrollEnabled
       >
@@ -356,7 +485,10 @@ function PeriodActivityChart({
                       style={[
                         styles.bar,
                         {
-                          height: barHeight(bucket.activity?.[item.field] ?? 0),
+                          height: getBarHeight(
+                            bucket.activity?.[item.field] ?? 0,
+                            maximum,
+                          ),
                           backgroundColor: item.color,
                         },
                       ]}
@@ -365,7 +497,8 @@ function PeriodActivityChart({
               </View>
 
               <BodyText
-                size={10}
+                size={11}
+                weight="semibold"
                 tone={isSelected ? colors.primary : colors.muted}
               >
                 {bucket.label}
@@ -376,6 +509,12 @@ function PeriodActivityChart({
                   Future
                 </BodyText>
               )}
+
+              {bucket.status === "in-progress" && (
+                <BodyText size={9} tone={colors.secondary}>
+                  To date
+                </BodyText>
+              )}
             </Pressable>
           );
         })}
@@ -383,34 +522,65 @@ function PeriodActivityChart({
 
       {selected && (
         <View style={styles.selectedMonthDetails}>
-          <BodyText size={12} weight="semibold" tone={colors.primary}>
-            {selected.label}
-            {selected.status === "in-progress" ? " · To date" : ""}
-          </BodyText>
+          <View style={styles.detailHeading}>
+            <Ionicons
+              name="calendar-outline"
+              size={16}
+              color={colors.primary}
+            />
+
+            <BodyText size={13} weight="semibold" tone={colors.primary}>
+              {selected.label}
+              {selected.status === "in-progress" ? " · To date" : ""}
+            </BodyText>
+          </View>
 
           {selected.activity ? (
             series.map((item) => (
-              <BodyText key={item.field} size={12} tone={colors.secondary}>
-                {item.label}: {kg(selected.activity![item.field])}
-              </BodyText>
+              <View key={item.field} style={styles.detailAmountRow}>
+                <View style={styles.legendItem}>
+                  <View
+                    style={[
+                      styles.legendDot,
+                      {
+                        backgroundColor: item.color,
+                      },
+                    ]}
+                  />
+
+                  <BodyText size={12} tone={colors.secondary}>
+                    {item.label}
+                  </BodyText>
+                </View>
+
+                <BodyText size={13} weight="bold" tone={colors.primary}>
+                  {kg(selected.activity![item.field])}
+                </BodyText>
+              </View>
             ))
           ) : (
             <BodyText size={12} tone={colors.muted}>
-              Future period — not yet available.
+              {selected.status === "future"
+                ? "Future period — not yet available."
+                : "Activity data is unavailable."}
             </BodyText>
           )}
         </View>
       )}
 
-      <BodyText size={11} tone={colors.muted} style={styles.chartHint}>
-        Scroll and tap a period to see exact quantities.
-      </BodyText>
+      <View style={styles.chartHint}>
+        <Ionicons name="hand-left-outline" size={15} color={colors.secondary} />
+
+        <BodyText size={11} tone={colors.muted} style={styles.flexText}>
+          Swipe horizontally and tap a period to view exact quantities.
+        </BodyText>
+      </View>
     </Surface>
   );
 }
 
 // ==========================================
-// NEW HISTORICAL INVENTORY REPORT
+// HISTORICAL INVENTORY REPORT
 // ==========================================
 
 const INVENTORY_FIELDS: {
@@ -451,6 +621,7 @@ function InventoryReportCard({
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
 
   const [expanded, setExpanded] = useState(false);
+  const [showTable, setShowTable] = useState(true);
 
   const estimated = report.assumptions.length > 0;
 
@@ -471,98 +642,144 @@ function InventoryReportCard({
 
   const hasNotes = report.issues.length > 0 || estimated;
 
+  const qualityWarning =
+    !report.amounts || estimated || report.issues.length > 0;
+
+  const qualityLabel = !report.amounts
+    ? "Balance unavailable"
+    : estimated
+      ? "Estimated balance"
+      : report.issues.length > 0
+        ? "Review history notes"
+        : "Reconciled records";
+
   return (
     <Surface style={styles.reportCard}>
-      {/* Product heading */}
-      <View style={styles.chartHeading}>
-        <BodyText size={15} weight="bold" tone={colors.primary}>
-          {report.product}
-        </BodyText>
+      <View style={styles.reportHeading}>
+        <View style={styles.productIcon}>
+          <Ionicons
+            name={
+              report.product === "Cocoon" ? "leaf-outline" : "layers-outline"
+            }
+            size={23}
+            color={colors.primary}
+          />
+        </View>
 
-        <Ionicons
-          name={report.product === "Cocoon" ? "leaf-outline" : "layers-outline"}
-          size={21}
-          color={colors.secondary}
-        />
+        <View style={styles.headingContent}>
+          <BodyText size={17} weight="bold" tone={colors.primary}>
+            {report.product}
+          </BodyText>
+
+          <BodyText size={11} tone={colors.muted}>
+            Historical inventory balance
+          </BodyText>
+        </View>
       </View>
 
-      {/* Historical data quality indicator */}
-      <BodyText size={11} tone={colors.muted} style={styles.smallCaption}>
-        {!report.amounts
-          ? "Historical balance unavailable"
-          : estimated
-            ? "Estimated from recorded history"
-            : "Reconciled against loaded records"}
-      </BodyText>
+      <View
+        style={[styles.qualityBadge, qualityWarning && styles.warningBadge]}
+      >
+        <Ionicons
+          name={
+            qualityWarning ? "alert-circle-outline" : "checkmark-circle-outline"
+          }
+          size={16}
+          color={qualityWarning ? AMBER_TEXT : colors.secondary}
+        />
+
+        <BodyText
+          size={11}
+          weight="semibold"
+          tone={qualityWarning ? AMBER_TEXT : colors.secondary}
+        >
+          {qualityLabel}
+        </BodyText>
+      </View>
 
       {report.hasSampleData && (
-        <BodyText size={11} tone={colors.muted}>
-          Includes sample inventory records.
-        </BodyText>
+        <Notice warning>Includes sample inventory records.</Notice>
       )}
 
       {report.amounts ? (
         <>
-          {/* Beginning, registered, incoming and outgoing */}
-          {INVENTORY_FIELDS.slice(0, 4).map(({ label, field }) => (
-            <View key={field} style={styles.reportAmountRow}>
+          <View style={styles.amountGroup}>
+            {INVENTORY_FIELDS.slice(0, 4).map(({ label, field }) => (
+              <View key={field} style={styles.reportAmountRow}>
+                <BodyText
+                  size={12}
+                  tone={colors.secondary}
+                  style={styles.reportAmountLabel}
+                >
+                  {label}
+                </BodyText>
+
+                <BodyText size={13} weight="semibold" tone={colors.primary}>
+                  {kg(report.amounts![field])}
+                </BodyText>
+              </View>
+            ))}
+          </View>
+
+          <View style={styles.closingBox}>
+            <View style={styles.closingHeading}>
+              <Ionicons name="cube-outline" size={21} color="#DCEBDD" />
+
               <BodyText
                 size={12}
-                tone={colors.muted}
-                style={styles.reportAmountLabel}
+                weight="semibold"
+                tone="#DCEBDD"
+                style={styles.flexText}
               >
-                {label}
-              </BodyText>
-
-              <BodyText size={13} weight="semibold" tone={colors.primary}>
-                {kg(report.amounts![field])}
+                {closingLabel}
+                {estimated ? " (estimated)" : ""}
               </BodyText>
             </View>
-          ))}
 
-          {/* Closing balance */}
-          <View style={styles.closingBox}>
-            <BodyText size={12} weight="semibold" tone={colors.secondary}>
-              {closingLabel}
-              {estimated ? " (estimated)" : ""}
-            </BodyText>
-
-            <BodyText size={24} weight="bold" tone={colors.primary}>
+            <BodyText size={27} weight="bold" tone="#FFFFFF">
               {kg(report.amounts.closingKg)}
             </BodyText>
           </View>
 
-          {/* Historical balance graph */}
+          {/* Historical balance chart */}
+
           <View style={styles.reportSubsection}>
-            <BodyText size={13} weight="semibold" tone={colors.primary}>
-              Inventory balance trend
-              {estimated ? " (estimated)" : ""}
-            </BodyText>
+            <View style={styles.chartHeading}>
+              <View style={styles.headingContent}>
+                <BodyText size={14} weight="bold" tone={colors.primary}>
+                  Inventory balance trend
+                  {estimated ? " (estimated)" : ""}
+                </BodyText>
+
+                <BodyText size={11} tone={colors.muted}>
+                  {annual
+                    ? "Closing balance by month"
+                    : "Closing balance by date range"}
+                  {" · kg"}
+                </BodyText>
+              </View>
+
+              <Ionicons
+                name="stats-chart-outline"
+                size={20}
+                color={colors.secondary}
+              />
+            </View>
 
             <BodyText size={11} tone={colors.muted}>
-              {annual
-                ? "Closing balance by month"
-                : "Closing balance by date range"}{" "}
-              · kg
-            </BodyText>
-
-            <BodyText size={10} tone={colors.muted}>
               Highest plotted value: {kg(maximum)}
             </BodyText>
 
             <ScrollView
               horizontal
               nestedScrollEnabled
-              showsHorizontalScrollIndicator={false}
+              showsHorizontalScrollIndicator
               contentContainerStyle={styles.chartScrollContent}
             >
               {report.buckets.map((bucket) => {
                 const amount = bucket.amounts?.closingKg;
 
-                const height =
-                  amount !== undefined && amount > 0 && maximum > 0
-                    ? Math.max(3, Math.round((amount / maximum) * CHART_HEIGHT))
-                    : 0;
+                const isSelected = selected?.key === bucket.key;
 
                 return (
                   <Pressable
@@ -572,12 +789,12 @@ function InventoryReportCard({
                       amount === undefined ? "not available" : kg(amount)
                     }`}
                     accessibilityState={{
-                      selected: selected?.key === bucket.key,
+                      selected: isSelected,
                     }}
                     onPress={() => setSelectedKey(bucket.key)}
                     style={[
                       styles.monthColumn,
-                      selected?.key === bucket.key && styles.selectedMonth,
+                      isSelected && styles.selectedMonth,
                     ]}
                   >
                     <View style={styles.barArea}>
@@ -586,7 +803,7 @@ function InventoryReportCard({
                           style={[
                             styles.bar,
                             {
-                              height,
+                              height: getBarHeight(amount, maximum),
                               backgroundColor: barColor,
                               width: 25,
                             },
@@ -595,7 +812,10 @@ function InventoryReportCard({
                       )}
                     </View>
 
-                    <BodyText size={10} tone={colors.muted}>
+                    <BodyText
+                      size={11}
+                      tone={isSelected ? colors.primary : colors.muted}
+                    >
                       {bucket.label}
                     </BodyText>
 
@@ -611,149 +831,215 @@ function InventoryReportCard({
 
             {selected && (
               <View style={styles.selectedMonthDetails}>
-                <BodyText size={12} weight="semibold" tone={colors.primary}>
+                <BodyText size={13} weight="semibold" tone={colors.primary}>
                   {selected.label}
                   {selected.status === "in-progress" ? " · To date" : ""}
                 </BodyText>
 
-                <BodyText size={12} tone={colors.secondary}>
-                  {selected.amounts
-                    ? `Closing: ${kg(selected.amounts.closingKg)}`
-                    : "Future period — not yet available."}
-                </BodyText>
+                {selected.amounts ? (
+                  <>
+                    <BodyText size={11} tone={colors.secondary}>
+                      Closing balance
+                    </BodyText>
+
+                    <BodyText size={21} weight="bold" tone={colors.primary}>
+                      {kg(selected.amounts.closingKg)}
+                    </BodyText>
+                  </>
+                ) : (
+                  <BodyText size={12} tone={colors.muted}>
+                    {selected.status === "future"
+                      ? "Future period — not yet available."
+                      : "Historical balance unavailable."}
+                  </BodyText>
+                )}
               </View>
             )}
           </View>
 
-          {/* Weekly or monthly inventory table */}
+          {/* Detailed inventory table */}
+
           <View style={styles.reportSubsection}>
-            <BodyText size={13} weight="semibold" tone={colors.primary}>
-              {annual ? "Monthly breakdown" : "Weekly breakdown"}
-              {estimated ? " (estimated)" : ""}
-            </BodyText>
-
-            <BodyText size={11} tone={colors.muted}>
-              All quantities in kg. Scroll horizontally to view all columns.
-            </BodyText>
-
-            <ScrollView
-              horizontal
-              nestedScrollEnabled
-              showsHorizontalScrollIndicator
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{
+                expanded: showTable,
+              }}
+              onPress={() => setShowTable((previous) => !previous)}
+              style={styles.tableToggle}
             >
-              <View>
-                {/* Table header */}
-                <View style={[styles.reportTableRow, styles.reportTableHeader]}>
-                  {[
-                    "Period",
-                    "Beginning",
-                    "Registered",
-                    "Stock-In",
-                    "Stock-Out",
-                    "Closing",
-                  ].map((label) => (
-                    <BodyText
-                      key={label}
-                      size={11}
-                      weight="semibold"
-                      tone={colors.primary}
-                      style={styles.reportCell}
-                    >
-                      {label}
-                    </BodyText>
-                  ))}
-                </View>
+              <Ionicons name="list-outline" size={20} color={colors.primary} />
 
-                {/* Table period rows */}
-                {report.buckets.map((bucket) => (
-                  <View key={bucket.key} style={styles.reportTableRow}>
-                    <BodyText
-                      size={11}
-                      tone={colors.primary}
-                      style={styles.reportCell}
-                    >
-                      {bucket.label}
-                      {bucket.status === "in-progress" ? " *" : ""}
-                    </BodyText>
+              <View style={styles.headingContent}>
+                <BodyText size={13} weight="semibold" tone={colors.primary}>
+                  {annual ? "Monthly breakdown" : "Weekly breakdown"}
+                  {estimated ? " (estimated)" : ""}
+                </BodyText>
 
-                    {INVENTORY_FIELDS.map(({ field }) => (
-                      <BodyText
-                        key={field}
-                        size={11}
-                        tone={colors.text}
-                        style={styles.reportCell}
-                      >
-                        {bucket.amounts
-                          ? bucket.amounts[field].toFixed(3)
-                          : "—"}
-                      </BodyText>
-                    ))}
-                  </View>
-                ))}
-
-                {/* Full-period totals */}
-                <View style={[styles.reportTableRow, styles.reportTableHeader]}>
-                  <BodyText
-                    size={11}
-                    weight="semibold"
-                    tone={colors.primary}
-                    style={styles.reportCell}
-                  >
-                    Total
-                  </BodyText>
-
-                  {INVENTORY_FIELDS.map(({ field }) => (
-                    <BodyText
-                      key={field}
-                      size={11}
-                      weight="semibold"
-                      tone={colors.primary}
-                      style={styles.reportCell}
-                    >
-                      {report.amounts![field].toFixed(3)}
-                    </BodyText>
-                  ))}
-                </View>
+                <BodyText size={11} tone={colors.muted}>
+                  {showTable
+                    ? "Hide detailed records"
+                    : "View detailed records"}
+                </BodyText>
               </View>
-            </ScrollView>
 
-            <BodyText size={10} tone={colors.muted}>
-              * In progress. — Not yet available. Closing balances are not added
-              together.
-            </BodyText>
+              <Ionicons
+                name={showTable ? "chevron-up" : "chevron-down"}
+                size={18}
+                color={colors.secondary}
+              />
+            </Pressable>
+
+            {showTable && (
+              <>
+                <BodyText size={11} tone={colors.muted}>
+                  All quantities in kg. Swipe horizontally to view every column.
+                </BodyText>
+
+                <View style={styles.tableContainer}>
+                  <ScrollView
+                    horizontal
+                    nestedScrollEnabled
+                    showsHorizontalScrollIndicator
+                  >
+                    <View>
+                      <View
+                        style={[
+                          styles.reportTableRow,
+                          styles.reportTableHeader,
+                        ]}
+                      >
+                        {[
+                          "Period",
+                          "Beginning",
+                          "Registered",
+                          "Stock-In",
+                          "Stock-Out",
+                          "Closing",
+                        ].map((label) => (
+                          <BodyText
+                            key={label}
+                            size={11}
+                            weight="semibold"
+                            tone={colors.primary}
+                            style={styles.reportCell}
+                          >
+                            {label}
+                          </BodyText>
+                        ))}
+                      </View>
+
+                      {report.buckets.map((bucket, index) => (
+                        <View
+                          key={bucket.key}
+                          style={[
+                            styles.reportTableRow,
+                            index % 2 === 1 && styles.alternateTableRow,
+                          ]}
+                        >
+                          <BodyText
+                            size={11}
+                            weight="semibold"
+                            tone={colors.primary}
+                            style={styles.reportCell}
+                          >
+                            {bucket.label}
+                            {bucket.status === "in-progress" ? " *" : ""}
+                          </BodyText>
+
+                          {INVENTORY_FIELDS.map(({ field }) => (
+                            <BodyText
+                              key={field}
+                              size={11}
+                              tone={colors.text}
+                              style={styles.reportCell}
+                            >
+                              {bucket.amounts
+                                ? bucket.amounts[field].toFixed(3)
+                                : "—"}
+                            </BodyText>
+                          ))}
+                        </View>
+                      ))}
+
+                      <View
+                        style={[
+                          styles.reportTableRow,
+                          styles.reportTableHeader,
+                        ]}
+                      >
+                        <BodyText
+                          size={11}
+                          weight="bold"
+                          tone={colors.primary}
+                          style={styles.reportCell}
+                        >
+                          Period total
+                        </BodyText>
+
+                        {INVENTORY_FIELDS.map(({ field }) => (
+                          <BodyText
+                            key={field}
+                            size={11}
+                            weight="bold"
+                            tone={colors.primary}
+                            style={styles.reportCell}
+                          >
+                            {report.amounts![field].toFixed(3)}
+                          </BodyText>
+                        ))}
+                      </View>
+                    </View>
+                  </ScrollView>
+                </View>
+
+                <BodyText size={10} tone={colors.muted} style={styles.noteText}>
+                  * In progress. — Not yet available. Beginning and closing
+                  balances are period boundaries, not sums of individual
+                  balances.
+                </BodyText>
+              </>
+            )}
           </View>
         </>
       ) : (
-        // Never display partial historical totals
-        // when the movement history is inconsistent.
-        <BodyText size={12} tone={colors.danger} style={styles.smallCaption}>
+        <Notice warning>
           The complete historical balance cannot be reconstructed from the
           loaded records. No partial balance is shown.
-        </BodyText>
+        </Notice>
       )}
 
-      {/* Expandable reconciliation issues and assumptions */}
+      {/* Reconciliation details */}
+
       {hasNotes && (
         <View style={styles.reportSubsection}>
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ expanded }}
             onPress={() => setExpanded((previous) => !previous)}
-            style={styles.chartHeading}
+            style={styles.notesToggle}
           >
-            <BodyText
-              size={12}
-              weight="semibold"
-              tone={report.issues.length ? colors.danger : colors.secondary}
-            >
-              {report.issues.length} history issue(s) ·{" "}
-              {report.assumptions.length} assumption(s)
-            </BodyText>
+            <Ionicons
+              name="information-circle-outline"
+              size={19}
+              color={AMBER_TEXT}
+            />
+
+            <View style={styles.headingContent}>
+              <BodyText size={12} weight="semibold" tone={AMBER_TEXT}>
+                History and data quality
+              </BodyText>
+
+              <BodyText size={11} tone={AMBER_TEXT}>
+                {report.issues.length} issue(s) · {report.assumptions.length}{" "}
+                assumption(s)
+              </BodyText>
+            </View>
 
             <Ionicons
               name={expanded ? "chevron-up" : "chevron-down"}
               size={17}
-              color={colors.secondary}
+              color={AMBER_TEXT}
             />
           </Pressable>
 
@@ -768,14 +1054,10 @@ function InventoryReportCard({
                 message,
                 issue: false,
               })),
-            ].map(({ message, issue }, i) => (
-              <BodyText
-                key={i}
-                size={11}
-                tone={issue ? colors.danger : colors.muted}
-              >
+            ].map(({ message, issue }, index) => (
+              <Notice key={index} warning={issue}>
                 {message}
-              </BodyText>
+              </Notice>
             ))}
         </View>
       )}
@@ -802,11 +1084,13 @@ function HistoricalInventorySection({
   periodLabel: string;
   toDate: boolean;
 }) {
-  // Read-only calculations using the existing
-  // inventory, production and movement subscription.
   const reports = useMemo(
     () => buildInventoryReports(data, period, now),
     [data, period, now],
+  );
+
+  const filteredReports = reports.filter(
+    (report) => product === "All" || report.product === product,
   );
 
   return (
@@ -822,24 +1106,29 @@ function HistoricalInventorySection({
         } · Historical balances`}
       />
 
-      {reports
-        .filter((report) => product === "All" || report.product === product)
-        .map((report) => (
-          <InventoryReportCard
-            key={report.product}
-            report={report}
-            annual={period.mode === "annual"}
-            toDate={toDate}
-          />
-        ))}
+      {filteredReports.map((report) => (
+        <InventoryReportCard
+          key={report.product}
+          report={report}
+          annual={period.mode === "annual"}
+          toDate={toDate}
+        />
+      ))}
 
-      <BodyText size={11} tone={colors.muted} style={styles.smallCaption}>
+      {filteredReports.length === 0 && (
+        <Notice>
+          No historical inventory report is available for this product
+          selection.
+        </Notice>
+      )}
+
+      <Notice>
         Balances are reconstructed from loaded inventory and movement records,
         not certified historical snapshots. Missing or inconsistent history may
-        make balances unavailable. Opening stock is counted when registered;
-        production receipts and farmer purchases are counted only through their
+        make balances unavailable. Opening stock is counted when registered.
+        Production receipts and farmer purchases are counted only through their
         Stock-In movements.
-      </BodyText>
+      </Notice>
     </View>
   );
 }
@@ -853,6 +1142,7 @@ export default function ReportsScreen() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [retryKey, setRetryKey] = useState(0);
 
   const [now, setNow] = useState(Date.now);
 
@@ -870,8 +1160,13 @@ export default function ReportsScreen() {
 
   const [openDropdown, setOpenDropdown] = useState<DropdownField | null>(null);
 
-  // Refresh the reporting cutoff without changing
+  const [product, setProduct] = useState<AnalyticsProduct>("All");
+
+  const [section, setSection] = useState<ReportsSection>("operations");
+
+  // Refresh the reporting cutoff while preserving
   // the user's selected reporting period.
+
   useEffect(() => {
     const refresh = () => setNow(Date.now());
 
@@ -889,11 +1184,8 @@ export default function ReportsScreen() {
     };
   }, []);
 
-  const [product, setProduct] = useState<AnalyticsProduct>("All");
+  // Existing read-only analytics subscription.
 
-  const [section, setSection] = useState<ReportsSection>("operations");
-
-  // Existing Firestore subscription.
   useEffect(() => {
     const unsubscribe = subscribeToAnalyticsData(
       (nextData) => {
@@ -919,7 +1211,7 @@ export default function ReportsScreen() {
     );
 
     return () => unsubscribe();
-  }, []);
+  }, [retryKey]);
 
   // ========================================
   // REPORTING PERIOD
@@ -950,13 +1242,15 @@ export default function ReportsScreen() {
     year === currentYear && (mode === "annual" || month === currentMonth);
 
   // Existing production and movement calculations.
+
   const summary = useMemo(
     () => (data ? buildOperationsPeriod(data, period, product, now) : null),
     [data, period, product, now],
   );
 
-  // Current inventory remains independent
-  // of the selected historical reporting period.
+  // Current inventory is independent of the
+  // selected historical reporting period.
+
   const liveInventory = useMemo(
     () => (data ? buildAnalyticsSummary(data, 6, product).inventory : null),
     [data, product],
@@ -966,8 +1260,31 @@ export default function ReportsScreen() {
     (item) => item.isDemo && (product === "All" || item.product === product),
   );
 
+  const filtersChanged =
+    mode !== "monthly" ||
+    year !== currentYear ||
+    month !== currentMonth ||
+    product !== "All";
+
   function toggleDropdown(field: DropdownField) {
     setOpenDropdown((previous) => (previous === field ? null : field));
+  }
+
+  function resetFilters() {
+    const latest = currentReportingPeriod(Date.now());
+
+    setNow(Date.now());
+    setMode("monthly");
+    setSelectedYear(latest.year);
+    setSelectedMonth(latest.mode === "monthly" ? latest.month : 1);
+    setProduct("All");
+    setOpenDropdown(null);
+  }
+
+  function retryReports() {
+    setLoading(true);
+    setError("");
+    setRetryKey((previous) => previous + 1);
   }
 
   function goBack() {
@@ -977,10 +1294,12 @@ export default function ReportsScreen() {
   return (
     <Page>
       {/* Back navigation */}
+
       <Pressable
         onPress={goBack}
-        style={styles.backRow}
         accessibilityRole="button"
+        accessibilityLabel="Return to More"
+        style={styles.backRow}
       >
         <Ionicons name="arrow-back" size={20} color={colors.primary} />
 
@@ -989,7 +1308,8 @@ export default function ReportsScreen() {
         </BodyText>
       </Pressable>
 
-      {/* Header */}
+      {/* Main header */}
+
       <View style={styles.headerRow}>
         <View style={styles.headerText}>
           <BodyText size={13} weight="semibold" tone={colors.secondary}>
@@ -997,7 +1317,7 @@ export default function ReportsScreen() {
           </BodyText>
 
           <BodyText
-            size={27}
+            size={28}
             weight="bold"
             tone={colors.primary}
             style={styles.pageTitle}
@@ -1006,16 +1326,17 @@ export default function ReportsScreen() {
           </BodyText>
 
           <BodyText size={13} tone={colors.muted} style={styles.subtitle}>
-            Production, inventory, and farmer supply insights.
+            Monitor production, inventory and farmer supply performance.
           </BodyText>
         </View>
 
         <View style={styles.headerIcon}>
-          <Ionicons name="analytics-outline" size={23} color={colors.primary} />
+          <Ionicons name="analytics-outline" size={26} color={colors.primary} />
         </View>
       </View>
 
-      {/* Operations / Farmers tabs */}
+      {/* Operations and Farmers tabs */}
+
       <View style={styles.sectionTabs}>
         {(["operations", "farmers"] as const).map((option) => (
           <Pressable
@@ -1030,6 +1351,16 @@ export default function ReportsScreen() {
             }}
             style={[styles.sectionTab, section === option && styles.activeChip]}
           >
+            <Ionicons
+              name={
+                option === "operations"
+                  ? "stats-chart-outline"
+                  : "people-outline"
+              }
+              size={19}
+              color={section === option ? colors.surface : colors.secondary}
+            />
+
             <BodyText
               size={13}
               weight="semibold"
@@ -1041,44 +1372,76 @@ export default function ReportsScreen() {
         ))}
       </View>
 
-      {/* ===================================
-          OPERATIONS ANALYTICS
-          =================================== */}
+      {/* Operations reports */}
 
       {section === "operations" && (
         <>
           {/* Reporting filters */}
-          <View style={styles.filtersSection}>
-            <BodyText size={12} weight="semibold" tone={colors.primary}>
+
+          <Surface style={styles.filtersSection}>
+            <View style={styles.filterHeading}>
+              <View style={styles.chartIcon}>
+                <Ionicons
+                  name="options-outline"
+                  size={21}
+                  color={colors.primary}
+                />
+              </View>
+
+              <View style={styles.headingContent}>
+                <BodyText size={15} weight="bold" tone={colors.primary}>
+                  Report filters
+                </BodyText>
+
+                <BodyText size={11} tone={colors.muted}>
+                  Select the data to display
+                </BodyText>
+              </View>
+
+              {filtersChanged && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Reset report filters"
+                  onPress={resetFilters}
+                  style={styles.resetButton}
+                >
+                  <Ionicons
+                    name="refresh-outline"
+                    size={15}
+                    color={colors.secondary}
+                  />
+
+                  <BodyText size={11} weight="semibold" tone={colors.secondary}>
+                    Reset
+                  </BodyText>
+                </Pressable>
+              )}
+            </View>
+
+            <BodyText
+              size={12}
+              weight="semibold"
+              tone={colors.primary}
+              style={styles.filterLabel}
+            >
               Reporting period
             </BodyText>
 
             <View style={styles.chipRow}>
               {PERIODS.map((option) => (
-                <Pressable
+                <FilterChip
                   key={option}
+                  label={option === "monthly" ? "Monthly" : "Annual"}
+                  icon="calendar-outline"
+                  selected={mode === option}
                   onPress={() => {
                     setMode(option);
                     setOpenDropdown(null);
                   }}
-                  accessibilityRole="button"
-                  accessibilityState={{
-                    selected: mode === option,
-                  }}
-                  style={[styles.chip, mode === option && styles.activeChip]}
-                >
-                  <BodyText
-                    size={12}
-                    weight="semibold"
-                    tone={mode === option ? colors.surface : colors.secondary}
-                  >
-                    {option === "monthly" ? "Monthly" : "Annual"}
-                  </BodyText>
-                </Pressable>
+                />
               ))}
             </View>
 
-            {/* Year and month dropdowns */}
             <View style={styles.dropdownRow}>
               <PeriodDropdown
                 label="Year"
@@ -1123,83 +1486,197 @@ export default function ReportsScreen() {
               )}
             </View>
 
-            <BodyText size={11} tone={colors.muted} style={styles.smallCaption}>
-              {periodLabel}
-              {toDate ? " · To date" : ""}
-              {" · Philippine time"}
-            </BodyText>
+            <View style={styles.divider} />
 
-            {/* Product filters */}
-            <BodyText
-              size={12}
-              weight="semibold"
-              tone={colors.primary}
-              style={styles.productLabel}
-            >
+            <BodyText size={12} weight="semibold" tone={colors.primary}>
               Product
             </BodyText>
 
             <View style={styles.chipRow}>
               {PRODUCTS.map((option) => (
-                <Pressable
+                <FilterChip
                   key={option}
+                  label={option}
+                  selected={product === option}
                   onPress={() => setProduct(option)}
-                  accessibilityRole="button"
-                  accessibilityState={{
-                    selected: product === option,
-                  }}
-                  style={[styles.chip, product === option && styles.activeChip]}
-                >
-                  <BodyText
-                    size={12}
-                    weight="semibold"
-                    tone={
-                      product === option ? colors.surface : colors.secondary
-                    }
-                  >
-                    {option}
-                  </BodyText>
-                </Pressable>
+                />
               ))}
             </View>
-          </View>
+
+            <View style={styles.activePeriodBox}>
+              <Ionicons
+                name="calendar-outline"
+                size={20}
+                color={colors.primary}
+              />
+
+              <View style={styles.headingContent}>
+                <BodyText size={13} weight="bold" tone={colors.primary}>
+                  {periodLabel}
+                </BodyText>
+
+                <BodyText size={11} tone={colors.secondary}>
+                  {product === "All" ? "All products" : product}
+                  {toDate ? " · To date" : ""}
+                  {" · Philippine time"}
+                </BodyText>
+              </View>
+            </View>
+          </Surface>
 
           {/* Loading state */}
+
           {loading && (
             <Surface style={styles.stateCard}>
               <ActivityIndicator size="large" color={colors.primary} />
 
-              <BodyText size={13} tone={colors.muted} style={styles.stateText}>
-                Loading reports...
+              <BodyText
+                size={14}
+                weight="semibold"
+                tone={colors.primary}
+                style={styles.stateText}
+              >
+                Loading reports
+              </BodyText>
+
+              <BodyText size={12} tone={colors.muted} style={styles.centerText}>
+                Retrieving recorded analytics data.
               </BodyText>
             </Surface>
           )}
 
           {/* Error state */}
+
           {!loading && error !== "" && (
             <Surface style={styles.stateCard}>
               <Ionicons
                 name="alert-circle-outline"
-                size={29}
+                size={34}
                 color={colors.danger}
               />
 
-              <BodyText size={13} tone={colors.danger} style={styles.stateText}>
+              <BodyText
+                size={15}
+                weight="bold"
+                tone={colors.primary}
+                style={styles.stateText}
+              >
+                Reports unavailable
+              </BodyText>
+
+              <BodyText size={13} tone={colors.muted} style={styles.centerText}>
                 {error}
               </BodyText>
+
+              <Pressable
+                accessibilityRole="button"
+                onPress={retryReports}
+                style={styles.retryButton}
+              >
+                <Ionicons
+                  name="refresh-outline"
+                  size={17}
+                  color={colors.surface}
+                />
+
+                <BodyText size={12} weight="semibold" tone={colors.surface}>
+                  Try again
+                </BodyText>
+              </Pressable>
             </Surface>
           )}
 
-          {/* Main Operations content */}
+          {/* Unavailable data state */}
+
+          {!loading &&
+            !error &&
+            (!summary || !summary.activity || !liveInventory) && (
+              <Surface style={styles.stateCard}>
+                <View style={styles.emptyIcon}>
+                  <Ionicons
+                    name="document-text-outline"
+                    size={28}
+                    color={colors.secondary}
+                  />
+                </View>
+
+                <BodyText size={15} weight="bold" tone={colors.primary}>
+                  No report available
+                </BodyText>
+
+                <BodyText
+                  size={12}
+                  tone={colors.muted}
+                  style={styles.centerText}
+                >
+                  Report data is unavailable for this selection. Try another
+                  reporting period.
+                </BodyText>
+              </Surface>
+            )}
+
+          {/* Main report content */}
+
           {!loading &&
             !error &&
             summary &&
             summary.activity &&
             liveInventory && (
               <>
-                {/* =================================
-                    PRODUCTION SUMMARY
-                    ================================= */}
+                {/* Selected period overview */}
+
+                <View style={styles.section}>
+                  <SectionHeading
+                    title="Period overview"
+                    caption={periodLabel}
+                  />
+
+                  <View style={styles.overviewCard}>
+                    <View style={styles.overviewItem}>
+                      <Ionicons
+                        name="layers-outline"
+                        size={23}
+                        color="#DCEBDD"
+                      />
+
+                      <BodyText size={27} weight="bold" tone="#FFFFFF">
+                        {summary.activity.productionCount}
+                      </BodyText>
+
+                      <BodyText size={11} tone="#DCEBDD">
+                        Production records
+                      </BodyText>
+                    </View>
+
+                    <View style={styles.overviewDivider} />
+
+                    <View style={styles.overviewItem}>
+                      <Ionicons
+                        name="swap-horizontal-outline"
+                        size={23}
+                        color="#DCEBDD"
+                      />
+
+                      <BodyText size={27} weight="bold" tone="#FFFFFF">
+                        {summary.activity.movementCount}
+                      </BodyText>
+
+                      <BodyText size={11} tone="#DCEBDD">
+                        Stock transactions
+                      </BodyText>
+                    </View>
+                  </View>
+
+                  {summary.activity.productionCount === 0 &&
+                    summary.activity.movementCount === 0 && (
+                      <Notice>
+                        No production or stock movement records were found for
+                        this period. Current inventory remains separate.
+                      </Notice>
+                    )}
+                </View>
+
+                {/* Production summary */}
 
                 <View style={styles.section}>
                   <SectionHeading
@@ -1228,21 +1705,10 @@ export default function ReportsScreen() {
                       />
                     )}
                   </View>
-
-                  <BodyText
-                    size={11}
-                    tone={colors.muted}
-                    style={styles.smallCaption}
-                  >
-                    {summary.activity.productionCount} production{" "}
-                    {summary.activity.productionCount === 1
-                      ? "record"
-                      : "records"}{" "}
-                    in this period
-                  </BodyText>
                 </View>
 
-                {/* Production graph */}
+                {/* Production chart */}
+
                 <View style={styles.section}>
                   <SectionHeading
                     title={
@@ -1258,22 +1724,33 @@ export default function ReportsScreen() {
                   />
 
                   <PeriodActivityChart
-                    key={`production-${mode}-${year}-${month}`}
+                    key={`production-${mode}-${year}-${month}-${product}`}
                     buckets={summary.buckets}
                     product={product}
                     kind="production"
                   />
                 </View>
 
-                {/* =================================
-                    LIVE INVENTORY
-                    ================================= */}
+                {/* Live inventory */}
 
                 <View style={styles.section}>
                   <SectionHeading
                     title="Current inventory"
-                    caption="Live available stock (not a monthly total)"
+                    caption="Live available stock, not historical closing stock"
                   />
+
+                  <View style={styles.liveBadge}>
+                    <View style={styles.liveDot} />
+
+                    <BodyText
+                      size={11}
+                      weight="semibold"
+                      tone={colors.secondary}
+                    >
+                      Current stock · {liveInventory.batchCount}{" "}
+                      {liveInventory.batchCount === 1 ? "batch" : "batches"}
+                    </BodyText>
+                  </View>
 
                   <View style={styles.statsRow}>
                     {product !== "Raw Silk" && (
@@ -1294,21 +1771,9 @@ export default function ReportsScreen() {
                       />
                     )}
                   </View>
-
-                  <BodyText
-                    size={11}
-                    tone={colors.muted}
-                    style={styles.smallCaption}
-                  >
-                    {liveInventory.batchCount} inventory{" "}
-                    {liveInventory.batchCount === 1 ? "batch" : "batches"} in
-                    this selection
-                  </BodyText>
                 </View>
 
-                {/* =================================
-                    STOCK MOVEMENT SUMMARY
-                    ================================= */}
+                {/* Stock movement summary */}
 
                 <View style={styles.section}>
                   <SectionHeading
@@ -1322,32 +1787,22 @@ export default function ReportsScreen() {
                     <StatCard
                       title="Stock-In"
                       value={kg(summary.activity.stockInKg)}
-                      description="Received / added"
+                      description="Received or added"
                       icon="arrow-down-circle-outline"
                     />
 
                     <StatCard
                       title="Stock-Out"
                       value={kg(summary.activity.stockOutKg)}
-                      description="Released / removed"
+                      description="Released or removed"
                       icon="arrow-up-circle-outline"
+                      variant="amber"
                     />
                   </View>
-
-                  <BodyText
-                    size={11}
-                    tone={colors.muted}
-                    style={styles.smallCaption}
-                  >
-                    {summary.activity.movementCount} stock{" "}
-                    {summary.activity.movementCount === 1
-                      ? "transaction"
-                      : "transactions"}{" "}
-                    in this period
-                  </BodyText>
                 </View>
 
-                {/* Stock movement graph */}
+                {/* Movement chart */}
+
                 <View style={styles.section}>
                   <SectionHeading
                     title={
@@ -1363,20 +1818,18 @@ export default function ReportsScreen() {
                   />
 
                   <PeriodActivityChart
-                    key={`movements-${mode}-${year}-${month}`}
+                    key={`movements-${mode}-${year}-${month}-${product}`}
                     buckets={summary.buckets}
                     product={product}
                     kind="movements"
                   />
                 </View>
 
-                {/* =================================
-                    NEW HISTORICAL INVENTORY REPORTS
-                    ================================= */}
+                {/* Historical inventory */}
 
                 {data && (
                   <HistoricalInventorySection
-                    key={`${mode}-${year}-${month}`}
+                    key={`${mode}-${year}-${month}-${product}`}
                     data={data}
                     period={period}
                     product={product}
@@ -1386,60 +1839,60 @@ export default function ReportsScreen() {
                   />
                 )}
 
-                {/* Existing record warnings */}
+                {/* Excluded data warnings */}
+
                 {(summary.excludedProduction > 0 ||
                   summary.excludedMovements > 0) && (
-                  <BodyText
-                    size={11}
-                    tone={colors.danger}
-                    style={styles.smallCaption}
-                  >
+                  <Notice warning>
                     Across loaded records for the selected product:{" "}
                     {summary.excludedProduction} production and{" "}
-                    {summary.excludedMovements} movement record(s) excluded
+                    {summary.excludedMovements} movement record(s) were excluded
                     because of invalid or future dates or quantities. Totals may
                     be incomplete.
-                  </BodyText>
+                  </Notice>
                 )}
 
-                {/* Existing sample data warning */}
+                {/* Sample data warning */}
+
                 {(summary.hasSampleData || hasLiveSample) && (
-                  <BodyText
-                    size={11}
-                    tone={colors.muted}
-                    style={styles.smallCaption}
-                  >
-                    Sample records are included in activity or live inventory.
-                  </BodyText>
+                  <Notice warning>
+                    Sample records are included in activity or current
+                    inventory.
+                  </Notice>
                 )}
 
-                {/* Existing data explanation */}
+                {/* Reporting explanation */}
+
                 <View style={styles.footerNote}>
                   <Ionicons
                     name="information-circle-outline"
-                    size={17}
+                    size={21}
                     color={colors.secondary}
                   />
 
-                  <BodyText
-                    size={11}
-                    tone={colors.secondary}
-                    style={styles.footerText}
-                  >
-                    Production uses the production date. Stock movements use the
-                    transaction date. Current inventory is live stock, not
-                    historical closing stock. Opening stock registrations are
-                    not included in Stock-In totals.
-                  </BodyText>
+                  <View style={styles.headingContent}>
+                    <BodyText size={12} weight="semibold" tone={colors.primary}>
+                      Understanding your reports
+                    </BodyText>
+
+                    <BodyText
+                      size={11}
+                      tone={colors.secondary}
+                      style={styles.noteText}
+                    >
+                      Production uses the production date. Stock movements use
+                      the transaction date. Current inventory is live stock, not
+                      historical closing stock. Opening stock registrations are
+                      not included in Stock-In totals.
+                    </BodyText>
+                  </View>
                 </View>
               </>
             )}
         </>
       )}
 
-      {/* ===================================
-          EXISTING FARMER ANALYTICS
-          =================================== */}
+      {/* Existing Farmer Analytics integration */}
 
       {section === "farmers" && <FarmerAnalyticsReportSection />}
     </Page>
@@ -1456,7 +1909,8 @@ const styles = StyleSheet.create({
     gap: 9,
     alignItems: "center",
     alignSelf: "flex-start",
-    marginBottom: 25,
+    marginBottom: 23,
+    minHeight: 36,
   },
 
   headerRow: {
@@ -1467,47 +1921,72 @@ const styles = StyleSheet.create({
 
   headerText: {
     flex: 1,
+    minWidth: 0,
   },
 
   pageTitle: {
     marginTop: 5,
-    letterSpacing: -0.6,
+    letterSpacing: -0.8,
   },
 
   subtitle: {
-    marginTop: 7,
-    lineHeight: 19,
+    marginTop: 8,
+    lineHeight: 20,
   },
 
   headerIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: 15,
-    marginLeft: 10,
-    backgroundColor: colors.primarySoft,
+    width: 53,
+    height: 53,
+    borderRadius: 16,
+    marginLeft: 12,
+    backgroundColor: GREEN_LIGHT,
+    borderWidth: 1,
+    borderColor: GREEN_BORDER,
     justifyContent: "center",
     alignItems: "center",
   },
 
   sectionTabs: {
     flexDirection: "row",
-    gap: 9,
-    marginTop: 25,
+    gap: 8,
+    marginTop: 24,
+    backgroundColor: "#EDF2EB",
+    padding: 5,
+    borderRadius: 14,
   },
 
   sectionTab: {
     flex: 1,
-    minHeight: 46,
+    minHeight: 48,
+    flexDirection: "row",
+    gap: 7,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
+    borderColor: "transparent",
   },
 
   filtersSection: {
-    marginTop: 27,
+    marginTop: 22,
+    padding: 17,
+    borderRadius: 18,
+  },
+
+  filterHeading: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+
+  headingContent: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+
+  filterLabel: {
+    marginTop: 21,
   },
 
   chipRow: {
@@ -1517,11 +1996,30 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
 
+  chip: {
+    flexDirection: "row",
+    gap: 6,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    minHeight: 43,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: "#F7F9F6",
+  },
+
+  activeChip: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+
   dropdownRow: {
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 10,
-    marginTop: 16,
+    marginTop: 18,
   },
 
   dropdownColumn: {
@@ -1531,30 +2029,34 @@ const styles = StyleSheet.create({
   },
 
   dropdown: {
-    minHeight: 48,
+    minHeight: 49,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 9,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: 10,
-    backgroundColor: colors.surface,
+    borderRadius: 11,
+    backgroundColor: "#F7F9F6",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 6,
   },
 
+  expandedDropdown: {
+    borderColor: colors.secondary,
+  },
+
   dropdownList: {
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: 10,
+    borderRadius: 11,
     backgroundColor: colors.surface,
     overflow: "hidden",
   },
 
   dropdownOption: {
     minHeight: 44,
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
     paddingVertical: 8,
     flexDirection: "row",
     alignItems: "center",
@@ -1562,105 +2064,173 @@ const styles = StyleSheet.create({
     gap: 5,
   },
 
-  productLabel: {
-    marginTop: 19,
+  divider: {
+    height: 1,
+    backgroundColor: colors.border,
+    marginVertical: 17,
   },
 
-  chip: {
-    paddingHorizontal: 15,
-    paddingVertical: 10,
-    borderRadius: 10,
+  resetButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 9,
+  },
+
+  activePeriodBox: {
+    marginTop: 17,
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: GREEN_LIGHT,
+    borderColor: GREEN_BORDER,
     borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-
-  activeChip: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
+    borderRadius: 12,
+    padding: 12,
+    gap: 10,
   },
 
   section: {
-    marginTop: 28,
+    marginTop: 27,
+  },
+
+  overviewCard: {
+    backgroundColor: COCOON_BAR,
+    borderRadius: 17,
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 18,
+    gap: 14,
+  },
+
+  overviewItem: {
+    flex: 1,
+    minWidth: 0,
+    gap: 8,
+  },
+
+  overviewDivider: {
+    width: 1,
+    height: 75,
+    backgroundColor: "#526B59",
   },
 
   statsRow: {
     flexDirection: "row",
+    alignItems: "stretch",
     gap: 10,
   },
 
   statCard: {
     flex: 1,
+    minWidth: 0,
     padding: 15,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
 
   statIcon: {
-    width: 35,
-    height: 35,
-    backgroundColor: colors.primarySoft,
-    borderRadius: 11,
+    width: 41,
+    height: 41,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 11,
+    marginBottom: 12,
   },
 
   statValue: {
-    marginVertical: 7,
+    marginVertical: 8,
+    letterSpacing: -0.4,
   },
 
-  smallCaption: {
-    marginTop: 10,
+  statDescription: {
+    lineHeight: 16,
+  },
+
+  liveBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    backgroundColor: GREEN_LIGHT,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 8,
+    gap: 7,
+    marginBottom: 11,
+  },
+
+  liveDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: "#5D8E64",
   },
 
   chartCard: {
     padding: 16,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
 
   chartHeading: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 10,
+  },
+
+  chartIcon: {
+    width: 39,
+    height: 39,
+    borderRadius: 11,
+    backgroundColor: GREEN_LIGHT,
+    alignItems: "center",
+    justifyContent: "center",
   },
 
   legendRow: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 16,
-    marginTop: 12,
+    marginTop: 15,
   },
 
   legendItem: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 7,
   },
 
   legendDot: {
-    width: 10,
-    height: 10,
+    width: 11,
+    height: 11,
     borderRadius: 3,
   },
 
   scaleLabel: {
-    marginTop: 12,
+    marginTop: 15,
   },
 
   chartScrollContent: {
-    paddingTop: 10,
-    paddingBottom: 4,
-    gap: 5,
+    paddingTop: 12,
+    paddingBottom: 7,
+    gap: 6,
   },
 
   monthColumn: {
-    width: 58,
+    width: 62,
     alignItems: "center",
-    paddingHorizontal: 4,
-    paddingVertical: 7,
-    borderRadius: 9,
+    paddingHorizontal: 5,
+    paddingVertical: 8,
+    borderRadius: 10,
+    minHeight: CHART_HEIGHT + 45,
+    gap: 3,
   },
 
   selectedMonth: {
-    backgroundColor: colors.primarySoft,
+    backgroundColor: GREEN_LIGHT,
   },
 
   barArea: {
@@ -1672,62 +2242,179 @@ const styles = StyleSheet.create({
     gap: 4,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
-    marginBottom: 8,
+    marginBottom: 7,
   },
 
   bar: {
-    width: 16,
+    width: 18,
     borderTopLeftRadius: 5,
     borderTopRightRadius: 5,
   },
 
   selectedMonthDetails: {
-    marginTop: 15,
-    padding: 12,
-    borderRadius: radius.small,
-    backgroundColor: colors.primarySoft,
-    gap: 5,
+    marginTop: 14,
+    padding: 14,
+    borderRadius: 12,
+    backgroundColor: GREEN_LIGHT,
+    borderWidth: 1,
+    borderColor: GREEN_BORDER,
+    gap: 8,
+  },
+
+  detailHeading: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    marginBottom: 3,
+  },
+
+  detailAmountRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
   },
 
   chartHint: {
-    marginTop: 11,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    marginTop: 13,
+    gap: 7,
+  },
+
+  flexText: {
+    flex: 1,
+  },
+
+  chartEmpty: {
+    alignItems: "center",
+    paddingVertical: 21,
+    paddingHorizontal: 12,
+    marginTop: 13,
+    backgroundColor: "#F7F9F6",
+    borderRadius: 11,
+    gap: 8,
+  },
+
+  emptyIcon: {
+    width: 51,
+    height: 51,
+    borderRadius: 16,
+    backgroundColor: GREEN_LIGHT,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 4,
+  },
+
+  centerText: {
+    textAlign: "center",
+    lineHeight: 19,
   },
 
   stateCard: {
-    marginTop: 25,
-    padding: 28,
+    marginTop: 24,
+    padding: 29,
     alignItems: "center",
+    gap: 10,
+    borderRadius: 17,
   },
 
   stateText: {
-    marginTop: 12,
+    marginTop: 7,
     textAlign: "center",
   },
 
-  footerNote: {
-    marginTop: 27,
-    marginBottom: 12,
+  retryButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.primary,
+    paddingHorizontal: 19,
+    paddingVertical: 12,
+    borderRadius: 10,
+    gap: 8,
+    marginTop: 6,
+  },
+
+  notice: {
+    marginTop: 12,
     padding: 13,
-    borderRadius: radius.small,
-    backgroundColor: colors.primarySoft,
+    borderRadius: 11,
+    backgroundColor: GREEN_LIGHT,
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 9,
   },
 
-  footerText: {
+  warningNotice: {
+    backgroundColor: AMBER_LIGHT,
+  },
+
+  noticeText: {
     flex: 1,
     lineHeight: 18,
   },
 
-  // ========================================
-  // NEW HISTORICAL INVENTORY REPORT STYLES
-  // ========================================
+  footerNote: {
+    marginTop: 26,
+    marginBottom: 14,
+    padding: 15,
+    borderRadius: radius.small,
+    backgroundColor: colors.primarySoft,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+  },
+
+  noteText: {
+    lineHeight: 18,
+  },
+
+  // Historical inventory report styles
 
   reportCard: {
     padding: 16,
-    marginBottom: 12,
-    gap: 8,
+    marginBottom: 13,
+    gap: 10,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+
+  reportHeading: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+  },
+
+  productIcon: {
+    width: 46,
+    height: 46,
+    borderRadius: 13,
+    backgroundColor: GREEN_LIGHT,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  qualityBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 8,
+    backgroundColor: GREEN_LIGHT,
+  },
+
+  warningBadge: {
+    backgroundColor: AMBER_LIGHT,
+  },
+
+  amountGroup: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    marginTop: 3,
   },
 
   reportAmountRow: {
@@ -1735,7 +2422,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
-    paddingVertical: 5,
+    paddingVertical: 11,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
   },
 
   reportAmountLabel: {
@@ -1743,16 +2432,40 @@ const styles = StyleSheet.create({
   },
 
   closingBox: {
-    backgroundColor: colors.primarySoft,
-    padding: 12,
-    borderRadius: radius.small,
-    gap: 5,
-    marginTop: 6,
+    backgroundColor: COCOON_BAR,
+    padding: 16,
+    borderRadius: 13,
+    gap: 9,
+    marginTop: 4,
+  },
+
+  closingHeading: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
   },
 
   reportSubsection: {
-    marginTop: 14,
-    gap: 8,
+    marginTop: 13,
+    gap: 10,
+  },
+
+  tableToggle: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 11,
+    backgroundColor: "#F7F9F6",
+    gap: 10,
+  },
+
+  tableContainer: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 11,
+    overflow: "hidden",
   },
 
   reportTableRow: {
@@ -1760,17 +2473,31 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
-    minHeight: 42,
+    minHeight: 44,
+    backgroundColor: colors.surface,
   },
 
   reportTableHeader: {
-    backgroundColor: colors.primarySoft,
+    backgroundColor: GREEN_LIGHT,
+  },
+
+  alternateTableRow: {
+    backgroundColor: "#F7F9F6",
   },
 
   reportCell: {
-    width: 100,
-    paddingHorizontal: 8,
-    paddingVertical: 7,
+    width: 105,
+    paddingHorizontal: 9,
+    paddingVertical: 9,
     textAlign: "right",
+  },
+
+  notesToggle: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: AMBER_LIGHT,
+    padding: 13,
+    gap: 9,
+    borderRadius: 11,
   },
 });
